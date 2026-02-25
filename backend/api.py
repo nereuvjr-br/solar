@@ -240,7 +240,6 @@ def get_history(
     summary="Resumo do dia",
     tags=["Telemetria"],
     response_description="Totais e picos do dia consultado.",
-    dependencies=[Depends(get_current_user)]
 )
 def get_summary(
     day: Optional[str] = Query(
@@ -260,14 +259,20 @@ def get_summary(
     Útil para widgets de resumo em dashboards.
     """
     resumo = db.obter_resumo_dia(dia=day)
+    target_day = day or __import__("datetime").date.today().isoformat()
 
     if not resumo or resumo.get("total_leituras") == 0:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Nenhum dado encontrado para o dia {day or 'hoje'}.",
-        )
+        return {
+            "dia": target_day,
+            "total_leituras": 0,
+            "kwh_dia": None,
+            "pico_potencia_w": None,
+            "temp_maxima_c": None,
+            "primeira_leitura": None,
+            "ultima_leitura": None,
+        }
 
-    resumo["dia"] = day or __import__("datetime").date.today().isoformat()
+    resumo["dia"] = target_day
     return resumo
 
 

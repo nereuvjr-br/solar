@@ -10,11 +10,12 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# PYTHON_API_URL é resolvido em runtime via rewrites() do next.config.ts
-# NEXT_PUBLIC_WS_URL e NEXT_PUBLIC_USE_MOCK são injetados em build time
+# Todas as variáveis abaixo são injetadas em BUILD TIME (next.config.ts é avaliado durante o build)
+ARG PYTHON_API_URL=http://api:8000
 ARG NEXT_PUBLIC_WS_URL=ws://localhost:8765/ws/dashboard
 ARG NEXT_PUBLIC_USE_MOCK=false
 
+ENV PYTHON_API_URL=$PYTHON_API_URL
 ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
 ENV NEXT_PUBLIC_USE_MOCK=$NEXT_PUBLIC_USE_MOCK
 ENV NEXT_TELEMETRY_DISABLED=1

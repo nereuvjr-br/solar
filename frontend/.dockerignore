@@ -1,0 +1,13 @@
+# frontend/.dockerignore
+node_modules/
+.next/
+out/
+.turbo/
+coverage/
+.env
+.env.*
+.env.local
+*.log
+.git/
+.gitignore
+README.md

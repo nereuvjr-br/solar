@@ -410,6 +410,7 @@ export default function ConfigPage() {
                 </p>
               </div>
               <Toggle
+                label="Habilitar notificações Telegram"
                 checked={cfg.telegram_enabled ?? false}
                 onChange={(v) => set("telegram_enabled", v)}
               />

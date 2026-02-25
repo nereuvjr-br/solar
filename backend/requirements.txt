@@ -15,3 +15,6 @@ python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
 python-multipart>=0.0.9
 
+# HTTP client (usado por collector.py e telegram_notifier.py)
+requests>=2.31.0
+

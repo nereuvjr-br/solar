@@ -1,0 +1,24 @@
+# backend/.dockerignore
+# Exclui arquivos desnecessários do contexto de build do Docker
+
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+venv/
+.venv/
+*.log
+.git/
+.gitignore
+
+# Scripts de diagnóstico e utilitários não vão para a imagem de produção
+# (são copiados via COPY scripts/ no Dockerfile quando necessário)
+scripts/diagnostics/
+
+# Arquivos de serviço systemd (não usados no Docker)
+*.service

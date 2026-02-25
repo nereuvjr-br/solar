@@ -37,12 +37,13 @@ export default function HistoricoPage() {
     startTx(async () => {
       setError(null);
       try {
-        const [hist, sum] = await Promise.all([
+        const [hist, sum] = await Promise.allSettled([
           api.history(start, `${end} 23:59:59`, 2880),
           api.summary(start === end ? start : undefined),
         ]);
-        setRecords(hist.data);
-        setSummary(sum);
+        if (hist.status === "fulfilled") setRecords(hist.value.data);
+        else throw hist.reason;
+        setSummary(sum.status === "fulfilled" ? sum.value : null);
         setLastUpdate(new Date());
       } catch (e) {
         setError(String(e));
