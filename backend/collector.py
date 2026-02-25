@@ -98,15 +98,50 @@ def carregar_config_banco() -> None:
     """Tenta ler as configurações salvas no banco de dados para o módulo config."""
     # Mapa: chave JSON (frontend) -> atributo em config.py (Python)
     json_to_conf = {
-        "inverter_ip":       "INVERTER_IP",
-        "inverter_port":     "INVERTER_PORT",
-        "logger_sn":         "LOGGER_SN",
-        "mb_slave_id":       "MB_SLAVE_ID",
-        "intervalo_normal":  "INTERVALO_NORMAL_S",
-        "intervalo_noturno": "INTERVALO_NOTURNO_S",
-        "ws_enabled":        "WS_ENABLED",
-        "ws_server_url":     "WS_SERVER_URL",
-        "ws_secret_token":   "WS_SECRET_TOKEN",
+        "inverter_ip":         "INVERTER_IP",
+        "inverter_port":       "INVERTER_PORT",
+        "logger_sn":           "LOGGER_SN",
+        "mb_slave_id":         "MB_SLAVE_ID",
+        "intervalo_normal":    "INTERVALO_NORMAL_S",
+        "intervalo_noturno":   "INTERVALO_NOTURNO_S",
+        "ws_enabled":          "WS_ENABLED",
+        "ws_server_url":       "WS_SERVER_URL",
+        "ws_secret_token":     "WS_SECRET_TOKEN",
+        # Telegram
+        "telegram_enabled":    "TELEGRAM_ENABLED",
+        "telegram_bot_token":  "TELEGRAM_BOT_TOKEN",
+        "telegram_chat_id":    "TELEGRAM_CHAT_ID",
+        "telegram_cooldown_s": "TELEGRAM_COOLDOWN_S",
+        # Localização (janela solar dinâmica)
+        "latitude":            "LATITUDE",
+        "longitude":           "LONGITUDE",
+        # Sistema
+        "system_start_date":   "SYSTEM_START_DATE",
+        # Blocos Modbus
+        "bloco_a_start":       "BLOCO_A_START",
+        "bloco_a_count":       "BLOCO_A_COUNT",
+        "bloco_b_start":       "BLOCO_B_START",
+        "bloco_b_count":       "BLOCO_B_COUNT",
+        "bloco_c_start":       "BLOCO_C_START",
+        "bloco_c_count":       "BLOCO_C_COUNT",
+        # Registradores
+        "reg_status":          "REG_STATUS",
+        "reg_temp":            "REG_TEMP",
+        "reg_e_dia":           "REG_E_DIA",
+        "reg_e_total":         "REG_E_TOTAL",
+        "reg_v_pv1":           "REG_V_PV1",
+        "reg_i_pv1":           "REG_I_PV1",
+        "reg_v_pv2":           "REG_V_PV2",
+        "reg_i_pv2":           "REG_I_PV2",
+        "reg_v_l1":            "REG_V_L1",
+        "reg_v_l2":            "REG_V_L2",
+        "reg_v_l3":            "REG_V_L3",
+        "reg_i_l1":            "REG_I_L1",
+        "reg_i_l2":            "REG_I_L2",
+        "reg_i_l3":            "REG_I_L3",
+        "reg_f_grid":          "REG_F_GRID",
+        "reg_p_total":         "REG_P_TOTAL",
+        "reg_pf":              "REG_PF",
     }
 
     try:

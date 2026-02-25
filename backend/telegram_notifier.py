@@ -14,6 +14,7 @@ Configuração necessária em config.py:
   TELEGRAM_COOLDOWN_S = 1800              # 30 min entre alertas iguais
 """
 
+import json
 import logging
 import time
 import requests as _requests
@@ -25,15 +26,85 @@ import db
 
 logger = logging.getLogger("telegram")
 
-# ── Estado interno (em memória) ───────────────────────────────────────────────
-# { alert_id: último timestamp enviado }
-_last_sent: dict[str, float] = {}
+# ── Estado interno ────────────────────────────────────────────────────────────
 # Rastreia alertas que estavam ativos para detectar recuperação
 _active_alerts: set[str] = set()
-# Fila de message_ids enviados (para limpar mensagens antigas)
-_message_ids: list[int] = []
 # Quantas mensagens manter no canal
 _KEEP_LAST = 3
+# _last_sent e _message_ids são carregados do banco abaixo (após as funções de persistência)
+
+# Chaves usadas para persistir estado na tabela configuracoes
+_MSG_IDS_KEY  = "_telegram_message_ids"
+_LAST_SENT_KEY = "_telegram_last_sent"
+
+
+def _load_last_sent() -> dict[str, float]:
+    """Carrega o dicionário de cooldowns persistido no banco."""
+    try:
+        conn = db.get_connection()
+        row = conn.execute(
+            "SELECT valor FROM configuracoes WHERE chave = ?", (_LAST_SENT_KEY,)
+        ).fetchone()
+        conn.close()
+        if row:
+            return {k: float(v) for k, v in json.loads(row[0]).items()}
+    except Exception as e:
+        logger.debug("Telegram: erro ao carregar last_sent do banco: %s", e)
+    return {}
+
+
+def _save_last_sent(data: dict[str, float]) -> None:
+    """Persiste o dicionário de cooldowns no banco (upsert)."""
+    try:
+        conn = db.get_connection()
+        conn.execute(
+            """
+            INSERT INTO configuracoes (chave, valor) VALUES (?, ?)
+            ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor
+            """,
+            (_LAST_SENT_KEY, json.dumps(data)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.debug("Telegram: erro ao salvar last_sent no banco: %s", e)
+
+
+def _load_message_ids() -> list[int]:
+    """Carrega a fila de message_ids persistida no banco."""
+    try:
+        conn = db.get_connection()
+        row = conn.execute(
+            "SELECT valor FROM configuracoes WHERE chave = ?", (_MSG_IDS_KEY,)
+        ).fetchone()
+        conn.close()
+        if row:
+            return json.loads(row[0])
+    except Exception as e:
+        logger.debug("Telegram: erro ao carregar message_ids do banco: %s", e)
+    return []
+
+
+def _save_message_ids(ids: list[int]) -> None:
+    """Persiste a fila de message_ids no banco (upsert)."""
+    try:
+        conn = db.get_connection()
+        conn.execute(
+            """
+            INSERT INTO configuracoes (chave, valor) VALUES (?, ?)
+            ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor
+            """,
+            (_MSG_IDS_KEY, json.dumps(ids)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.debug("Telegram: erro ao salvar message_ids no banco: %s", e)
+
+
+# Carrega os estados persistidos ao importar o módulo
+_last_sent: dict[str, float] = _load_last_sent()
+_message_ids: list[int] = _load_message_ids()
 
 
 # ── Emojis por severidade ─────────────────────────────────────────────────────
@@ -137,6 +208,7 @@ def send_message(text: str, bot_token: Optional[str] = None, chat_id: Optional[s
             if msg_id:
                 _message_ids.append(msg_id)
                 _prune_old_messages(token, cid)
+                _save_message_ids(_message_ids)
             logger.info("Telegram: mensagem enviada (id=%s)", msg_id)
             return True
         logger.warning("Telegram: falha HTTP %s — %s", resp.status_code, resp.text)
@@ -177,6 +249,7 @@ def send_if_needed(
         text = _build_message(alert_id, severity, title, message)
         if send_message(text):
             _last_sent[alert_id] = now
+            _save_last_sent(_last_sent)
             _active_alerts.add(alert_id)
     else:
         remaining = int(cd - (now - last))
