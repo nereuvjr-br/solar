@@ -1,0 +1,115 @@
+/**
+ * hooks/useSolarTelemetry.ts
+ *
+ * Hook React para consumir dados de telemetria solar em tempo real
+ * via WebSocket do servidor Deye Bridge na nuvem.
+ *
+ * Uso:
+ *   const { data, status } = useSolarTelemetry();
+ *
+ * `status`:  "connecting" | "online" | "offline"
+ * `data`:    último payload de telemetria recebido (ou null)
+ *
+ * Reconecta automaticamente se a conexão cair.
+ */
+
+import { useEffect, useRef, useState, useCallback } from "react";
+
+// ─── Tipos ────────────────────────────────────────────────────────────────────
+
+export interface TelemetryPayload {
+  timestamp:      string;
+  // DC entrada
+  v_pv1:          number;
+  i_pv1:          number;
+  p_pv1:          number;
+  v_pv2:          number;
+  i_pv2:          number;
+  p_pv2:          number;
+  // AC saída trifásica
+  v_l1:           number;
+  v_l2:           number;
+  v_l3:           number;
+  i_l1:           number;
+  i_l2:           number;
+  i_l3:           number;
+  f_grid:         number;
+  p_ativa_total:  number;
+  fator_potencia: number;
+  // Acumuladores
+  e_dia:          number;
+  e_total:        number;
+  // Saúde
+  temp_inversor:  number;
+  status_code:    number;
+}
+
+export type ConnectionStatus = "connecting" | "online" | "offline";
+
+// ─── Configuração ─────────────────────────────────────────────────────────────
+
+const WS_URL =
+  process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8765/ws/dashboard";
+
+const RECONNECT_DELAY_MS = 3000; // Tenta reconectar a cada 3 s
+
+// ─── Hook ─────────────────────────────────────────────────────────────────────
+
+export function useSolarTelemetry() {
+  const [data, setData]     = useState<TelemetryPayload | null>(null);
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+
+  const wsRef      = useRef<WebSocket | null>(null);
+  const timerRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const connect = useCallback(() => {
+    if (!mountedRef.current) return;
+
+    setStatus("connecting");
+    const ws = new WebSocket(WS_URL);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      if (!mountedRef.current) return;
+      setStatus("online");
+    };
+
+    ws.onmessage = (event) => {
+      if (!mountedRef.current) return;
+      try {
+        const msg = JSON.parse(event.data as string);
+        if (msg.type === "telemetry" && msg.payload) {
+          setData(msg.payload as TelemetryPayload);
+          setStatus("online");
+        }
+      } catch {
+        // Ignora mensagens malformadas
+      }
+    };
+
+    ws.onclose = () => {
+      if (!mountedRef.current) return;
+      setStatus("offline");
+      // Agenda reconexão
+      timerRef.current = setTimeout(connect, RECONNECT_DELAY_MS);
+    };
+
+    ws.onerror = () => {
+      ws.close(); // Dispara onclose → reconexão automática
+    };
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    connect();
+
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      wsRef.current?.close();
+    };
+  }, [connect]);
+
+  return { data, status };
+}

@@ -1,0 +1,296 @@
+# Deye Bridge — Sistema de Telemetria Solar
+
+Sistema Python para coleta **completa** de dados do inversor **Deye SUN-10K-G02P1-EU-AM2** via **Modbus TCP / SolarmanV5**, com persistência em SQLite e exposição via API REST (FastAPI v2).
+
+Captura: **DC** (PV1/PV2 — V, I, P calculada), **AC trifásico** (L1/L2/L3 — V, I), frequência, potência, fator de potência, acumuladores de energia e temperatura interna.
+
+---
+
+## Estrutura do Projeto
+
+```
+solar/
+├── config.py               # ⚙️  Config centralizada — IP, S/N, mapa de registradores
+├── db.py                   # 🗄️  Camada SQLite — schema completo + queries
+├── collector.py            # 📡  Worker Modbus — loop de coleta com gestão noturna
+├── api.py                  # 🌐  API REST FastAPI — endpoints /v1/*
+├── setup_db.py             # 🔧  Setup inicial do banco (idempotente, com diagnóstico)
+├── init_db.py              # 🔧  Alias legado para compatibilidade
+├── requirements.txt        # 📦  Dependências Python
+├── Dockerfile              # 🐳  Imagem Docker
+├── docker-compose.yml      # 🐳  Orquestração dos dois serviços
+├── deye-collector.service  # 🐧  Systemd — Collector
+└── deye-api.service        # 🐧  Systemd — API
+```
+
+---
+
+## 1. Configuração Inicial
+
+Edite o arquivo `config.py` e ajuste:
+
+```python
+INVERTER_IP = "192.168.1.100"  # IP real do datalogger na sua rede
+LOGGER_SN   = 2918759510       # S/N do datalogger (já configurado)
+```
+
+---
+
+## 2. Rodando Localmente (desenvolvimento)
+
+### Pré-requisitos
+- Python 3.9+
+
+### Passos
+
+```bash
+# 1. Crie e ative um ambiente virtual
+python -m venv venv
+source venv/bin/activate        # Linux/macOS
+venv\Scripts\activate           # Windows
+
+# 2. Instale as dependências
+pip install -r requirements.txt
+
+# 3. Inicialize o banco de dados
+python setup_db.py
+
+# 4. Inicie o Collector em um terminal
+python collector.py
+
+# 5. Inicie a API em outro terminal
+python api.py
+```
+
+A API ficará disponível em: **http://localhost:8000**  
+Documentação interativa (Swagger): **http://localhost:8000/docs**
+
+---
+
+## 3. Endpoints da API v1
+
+| Método | Rota | Descrição |
+|--------|------|-----------|
+| `GET` | `/v1/current` | Último registro completo com status online/offline |
+| `GET` | `/v1/history` | Série temporal para gráficos (filtros `start`, `end`, `limit`) |
+| `GET` | `/v1/summary` | Totais do dia: kWh, pico de potência, temperatura máxima |
+
+### Exemplos
+
+```bash
+# Leitura atual completa (DC + AC + acumuladores)
+curl http://localhost:8000/v1/current
+
+# Série do dia para gráficos
+curl "http://localhost:8000/v1/history?start=2026-02-23&limit=2880"
+
+# Período específico
+curl "http://localhost:8000/v1/history?start=2026-02-23T08:00:00&end=2026-02-23T18:00:00"
+
+# Resumo do dia de hoje
+curl http://localhost:8000/v1/summary
+
+# Resumo de um dia específico
+curl "http://localhost:8000/v1/summary?day=2026-02-23"
+```
+
+---
+
+## 4. Schema do Banco de Dados
+
+Tabela: `telemetria_solar`
+
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `id` | INTEGER PK | Autoincremento |
+| `timestamp` | DATETIME | Hora da coleta |
+| `v_pv1`, `v_pv2` | REAL | Tensão das strings DC (V) |
+| `i_pv1`, `i_pv2` | REAL | Corrente das strings DC (A) |
+| `p_pv1`, `p_pv2` | INTEGER | Potência DC calculada (W) |
+| `v_l1`, `v_l2`, `v_l3` | REAL | Tensão AC por fase (V) |
+| `i_l1`, `i_l2`, `i_l3` | REAL | Corrente AC por fase (A) |
+| `f_grid` | REAL | Frequência da rede (Hz) |
+| `p_ativa_total` | INTEGER | Potência ativa total (W) |
+| `fator_potencia` | REAL | Fator de potência |
+| `e_dia` | REAL | Energia gerada no dia (kWh) |
+| `e_total` | REAL | Energia total histórica (kWh) |
+| `temp_inversor` | REAL | Temperatura interna (°C) |
+| `status_code` | INTEGER | 0=Standby 1=Gerando 5=Falha |
+
+---
+
+## 5. Mapeamento de Registradores Modbus
+
+Leituras em 3 blocos contíguos (minimiza transações TCP):
+
+| Bloco | Registradores | Conteúdo |
+|-------|--------------|----------|
+| A | 58 – 90 | Status (500), Temp (÷10), E_dia (÷10), E_total (÷10) |
+| B | 584 – 589 | V_PV1 (÷10), I_PV1 (÷10), V_PV2 (÷10), I_PV2 (÷10) |
+| C | 598 – 615 | V_L1–L3 (÷10), I_L1–L3 (÷10), F_grid (÷100), P_total, PF (÷1000) |
+
+---
+
+## 6. Gestão de Estado Noturno
+
+O Collector gerencia automaticamente a transição online/offline:
+
+- **Operação normal:** coleta a cada **30 segundos**
+- **Inversor offline** (sem sol): aguarda **5 minutos** e loga: `"Inversor Offline - Aguardando luz solar"`
+- **Retorno online:** loga `"Inversor Online — retomando coleta normal"`
+- Erros repetidos no mesmo estado offline **não** geram logs redundantes
+
+---
+
+## 7. Deploy como Serviço Linux (systemd)
+
+> Testado no Proxmox/LXC (Debian/Ubuntu) e Raspberry Pi OS.
+
+```bash
+# 1. Copie o projeto para /opt/deye-bridge
+sudo cp -r . /opt/deye-bridge
+
+# 2. Crie o virtualenv e instale as dependências
+cd /opt/deye-bridge
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+
+# 3. Inicialize o banco
+venv/bin/python setup_db.py
+
+# 4. Instale as units systemd
+sudo cp deye-collector.service /etc/systemd/system/
+sudo cp deye-api.service /etc/systemd/system/
+
+# 5. Habilite e inicie os serviços
+sudo systemctl daemon-reload
+sudo systemctl enable --now deye-collector deye-api
+
+# 6. Verifique o status
+sudo systemctl status deye-collector deye-api
+
+# Logs em tempo real
+journalctl -fu deye-collector
+journalctl -fu deye-api
+```
+
+> **Importante:** Edite o campo `User=` nos arquivos `.service` para o usuário correto do seu sistema.
+
+---
+
+## 8. Deploy com Docker / Docker Compose
+
+```bash
+# Suba os dois serviços
+docker compose up -d --build
+
+# Logs
+docker logs -f deye_collector
+docker logs -f deye_api
+
+# Para os serviços
+docker compose down
+```
+
+Para sobrescrever o IP do inversor sem rebuildar:
+
+```bash
+echo "INVERTER_IP=192.168.1.50" > .env
+docker compose up -d --build
+```
+
+---
+
+## 9. Integração com Next.js (Frontend)
+
+Configure o CORS em `api.py` para o domínio do seu frontend em produção:
+
+```python
+allow_origins=["http://seu-dominio.com", "http://localhost:3000"],
+```
+
+Exemplo de fetch no Next.js:
+
+```typescript
+// app/solar/page.tsx  ou  pages/index.tsx
+const res  = await fetch("http://IP-DO-SERVIDOR:8000/v1/current");
+const data = await res.json();
+
+// Campos disponíveis:
+// data.p_ativa_total, data.e_dia, data.e_total
+// data.v_pv1, data.p_pv1, data.v_pv2, data.p_pv2
+// data.v_l1, data.v_l2, data.v_l3
+// data.temp_inversor, data.status_code, data.online
+```
+
+---
+
+## 10. Arquitetura WebSocket (Tempo Real)
+
+Para dados em tempo real no dashboard sem polling, o sistema inclui uma camada WebSocket:
+
+```
+┌─────────────┐  Modbus TCP  ┌─────────────┐  WS push  ┌──────────────────┐  broadcast  ┌──────────────┐
+│ Inversor    │ ──────────▶  │  RPi        │ ────────▶ │  ws_server.py    │ ──────────▶ │  Next.js     │
+│ Deye        │              │  collector  │           │  (nuvem/VPS)     │             │  (browser)   │
+│             │              │  ws_client  │           │  :8765           │             │              │
+└─────────────┘              └─────────────┘           └──────────────────┘             └──────────────┘
+                                    │
+                                    ▼ também grava
+                             ┌─────────────┐
+                             │  SQLite     │
+                             │  solar.db   │
+                             └─────────────┘
+```
+
+### Rotas WebSocket do servidor
+| Rota | Quem conecta | Função |
+|------|-------------|--------|
+| `/ws/device` | RPi (`ws_client.py`) | Envia telemetria (produtor) |
+| `/ws/dashboard` | Browser / Next.js | Recebe broadcast (consumidor) |
+
+### Configuração no RPi (`config.py`)
+```python
+WS_SERVER_URL   = "ws://seu-servidor-nuvem.com:8765/ws/device"
+WS_SECRET_TOKEN = "meu-token-secreto"  # Token compartilhado com o servidor
+WS_ENABLED      = True
+```
+
+### Deploy do servidor WS na nuvem (VPS)
+```bash
+# Copie apenas ws_server.py e requirements.txt para o servidor
+pip install websockets
+WS_SECRET_TOKEN=meu-token-secreto python ws_server.py
+
+# Ou via systemd:
+sudo cp deye-ws-server.service /etc/systemd/system/
+sudo systemctl enable --now deye-ws-server
+```
+
+### Hook Next.js (`useSolarTelemetry.ts`)
+Copie o arquivo `useSolarTelemetry.ts` para `hooks/` no seu projeto Next.js:
+
+```typescript
+// app/dashboard/page.tsx
+"use client";
+import { useSolarTelemetry } from "@/hooks/useSolarTelemetry";
+
+export default function Dashboard() {
+  const { data, status } = useSolarTelemetry();
+
+  if (!data) return <p>Aguardando dados... ({status})</p>;
+
+  return (
+    <div>
+      <p>Potência: {data.p_ativa_total} W</p>
+      <p>Energia hoje: {data.e_dia} kWh</p>
+      <p>Temperatura: {data.temp_inversor} °C</p>
+    </div>
+  );
+}
+```
+
+Defina a URL no `.env.local` do Next.js:
+```env
+NEXT_PUBLIC_WS_URL=ws://seu-servidor-nuvem.com:8765/ws/dashboard
+```

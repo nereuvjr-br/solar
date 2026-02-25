@@ -1,0 +1,17 @@
+# ─── Dependências do Sistema Deye Bridge ─────────────────────────────────────
+
+# Comunicação com o datalogger LSW-3 via protocolo SolarmanV5 sobre Modbus TCP
+pysolarmanv5>=2.7.0
+
+# API REST
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0   # Servidor ASGI de produção
+
+# WebSocket (cliente no RPi e servidor na nuvem)
+websockets>=12.0
+
+# Autenticação
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+python-multipart>=0.0.9
+

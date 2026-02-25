@@ -1,0 +1,128 @@
+# ============================================================
+# .gitignore — Projeto Solar (monorepo backend + frontend)
+# ============================================================
+
+# ---------------------------
+# Python / Backend
+# ---------------------------
+__pycache__/
+*.py[cod]
+*.pyd
+*.pyo
+*.pdb
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+pip-wheel-metadata/
+
+# Ambientes virtuais
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Variáveis de ambiente
+.env
+.env.*
+!.env.example
+
+# Banco de dados SQLite (dados locais, não versionar)
+*.db
+*.db-wal
+*.db-shm
+solar.db
+solar.db-wal
+solar.db-shm
+
+# Logs locais
+*.log
+logs/
+
+# ---------------------------
+# Node.js / Next.js (frontend/)
+# ---------------------------
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+frontend/coverage/
+
+# Next.js cache e build
+frontend/.next/
+frontend/next-env.d.ts
+
+# Standalone output (gerado pelo next build com output: standalone)
+frontend/.next/standalone/
+frontend/.next/static/
+
+# TypeScript build info
+frontend/tsconfig.tsbuildinfo
+frontend/*.tsbuildinfo
+
+# Variáveis de ambiente do Next.js
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+frontend/.env.local
+frontend/.env.development.local
+frontend/.env.test.local
+frontend/.env.production.local
+
+# Build artifacts / deploy
+frontend/.vercel/
+frontend/.swc/
+
+# npm / yarn / pnpm
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/yarn-error.log*
+frontend/.pnpm-debug.log*
+frontend/package-lock.json
+
+# ---------------------------
+# IDEs / Editores
+# ---------------------------
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*.swo
+.project
+.classpath
+
+# ---------------------------
+# Sistema Operacional
+# ---------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# ---------------------------
+# Docker
+# ---------------------------
+# Não ignorar Dockerfile ou docker-compose.yml (versionar)
+# Ignorar dados/volumes locais gerados pelo compose
+docker-data/
+volumes/
+
+# ---------------------------
+# Certificados / Segredos
+# ---------------------------
+*.pem
+*.key
+*.crt
+*.p12
+secrets/

@@ -1,0 +1,36 @@
+# ─── deye-collector.service ───────────────────────────────────────────────────
+# Serviço systemd para o Módulo Collector (worker Modbus)
+#
+# Instalação:
+#   sudo cp deye-collector.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now deye-collector
+#   sudo systemctl status deye-collector
+#   journalctl -fu deye-collector   # logs em tempo real
+
+[Unit]
+Description=Deye Bridge — Collector de Telemetria Solar (Modbus)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi                              # Troque pelo usuário correto (ex: root, ubuntu)
+WorkingDirectory=/opt/deye-bridge    # Diretório onde o projeto foi clonado/copiado
+ExecStart=/opt/deye-bridge/venv/bin/python collector.py
+
+# Reinicia automaticamente se o processo morrer inesperadamente
+Restart=on-failure
+RestartSec=15s
+
+# Logging via journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=deye-collector
+
+# Limites de segurança básicos
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

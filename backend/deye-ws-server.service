@@ -1,0 +1,37 @@
+# ─── deye-ws-server.service ───────────────────────────────────────────────────
+# Serviço systemd para o Servidor WebSocket na nuvem (VPS/servidor Linux)
+#
+# Instalação:
+#   sudo cp deye-ws-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now deye-ws-server
+#   journalctl -fu deye-ws-server
+
+[Unit]
+Description=Deye Bridge — Servidor WebSocket na Nuvem
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu                          # Troque pelo usuário do seu servidor
+WorkingDirectory=/opt/deye-ws-server # Pasta onde ws_server.py foi copiado
+ExecStart=/opt/deye-ws-server/venv/bin/python ws_server.py
+
+# Token de autenticação via variável de ambiente (não expor no código)
+Environment=WS_SECRET_TOKEN=meu-token-secreto
+Environment=WS_HOST=0.0.0.0
+Environment=WS_PORT=8765
+
+Restart=on-failure
+RestartSec=10s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=deye-ws-server
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

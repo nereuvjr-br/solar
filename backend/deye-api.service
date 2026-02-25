@@ -1,0 +1,33 @@
+# ─── deye-api.service ─────────────────────────────────────────────────────────
+# Serviço systemd para o Módulo API (FastAPI + Uvicorn)
+#
+# Instalação:
+#   sudo cp deye-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now deye-api
+#   sudo systemctl status deye-api
+#   journalctl -fu deye-api   # logs em tempo real
+
+[Unit]
+Description=Deye Bridge — API REST de Telemetria Solar (FastAPI)
+After=network-online.target deye-collector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi                              # Troque pelo usuário correto
+WorkingDirectory=/opt/deye-bridge
+ExecStart=/opt/deye-bridge/venv/bin/python api.py
+
+Restart=on-failure
+RestartSec=10s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=deye-api
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

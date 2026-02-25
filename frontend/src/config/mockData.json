@@ -1,0 +1,23 @@
+{
+  "timestamp": "2026-02-24T14:30:00",
+  "p_ativa_total": 4500,
+  "v_l1": 228.5,
+  "v_l2": 229.1,
+  "v_l3": 228.8,
+  "i_l1": 6.5,
+  "i_l2": 6.6,
+  "i_l3": 6.6,
+  "v_pv1": 340.2,
+  "i_pv1": 6.5,
+  "p_pv1": 2211,
+  "v_pv2": 338.1,
+  "i_pv2": 6.7,
+  "p_pv2": 2265,
+  "temp_inversor": 42.5,
+  "status_code": 1,
+  "e_dia": 12.4,
+  "e_total": 1250.5,
+  "f_grid": 60.0,
+  "fator_potencia": 1.0,
+  "online": true
+}
