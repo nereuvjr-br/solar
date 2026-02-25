@@ -105,7 +105,7 @@ export default function DashboardPage() {
   const dowAvgs    = dowTotals.map((t, i) => dowCounts[i] > 0 ? t / dowCounts[i] : null);
   const maxDowAvg  = Math.max(...dowAvgs.filter((v): v is number => v !== null), 1);
   const sortedDays = Object.entries(dayData)
-    .filter(([dt]) => dt < new Date().toISOString().slice(0, 10))
+    .filter(([dt]) => dt < (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; })())
     .sort(([a], [b]) => a.localeCompare(b));
   const maxDayKwh    = Math.max(...sortedDays.map(([, v]) => v), 1);
   const monthEntries = Object.entries(detail).sort(([a], [b]) => a.localeCompare(b));

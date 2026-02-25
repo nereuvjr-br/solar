@@ -15,8 +15,15 @@ export interface SunriseSunsetData {
   isSolarPeriod: boolean;
 }
 
+function localISODate(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 async function fetchSunriseSunset(lat: number, lon: number): Promise<SunriseSunsetData> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localISODate();
   const res = await fetch(
     `https://api.sunrise-sunset.org/json?lat=${lat}&lng=${lon}&date=${today}&formatted=0`
   );
@@ -68,7 +75,7 @@ function fmtCountdown(ms: number): string {
 
 export function useSunriseSunset(lat = -7.1932314, lon = -35.8829929) {
   const { data, error, isLoading } = useSWR(
-    `sunrise-${lat}-${lon}-${new Date().toISOString().slice(0, 10)}`,
+    `sunrise-${lat}-${lon}-${localISODate()}`,  // chave muda ao virar o dia local
     () => fetchSunriseSunset(lat, lon),
     {
       // Revalida a cada hora (ao virar o dia pega os dados do dia seguinte)

@@ -107,6 +107,16 @@ def on_startup() -> None:
                 else:
                     val = valor_str
                 
+                # DB_PATH: nunca sobrescrever com caminho relativo vindo do banco —
+                # em Docker o valor correto vem da variável de ambiente DB_PATH.
+                if conf_key == "DB_PATH":
+                    import os as _os
+                    if not _os.path.isabs(str(val)):
+                        logger.warning(
+                            "DB_PATH no banco (%r) é relativo — mantendo valor do ambiente (%r)",
+                            val, config.DB_PATH,
+                        )
+                        continue
                 setattr(config, conf_key, val)
                 logger.info("Config restaurado do banco: %s = %r", conf_key, val)
     except Exception as e:
