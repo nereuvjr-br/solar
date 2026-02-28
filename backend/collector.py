@@ -332,7 +332,7 @@ def _avaliar_alertas_telegram(dados: dict) -> None:
     else:
         tg.resolve_if_active("fault", "Inversor — Falha resolvida")
 
-    # ─ Temperatura ───────────────────────────────────────────────
+    # ─ Temperatura ────────────────────────────────────────────
     if temp >= 75:
         tg.send_if_needed(
             "temp_crit", "critical",
@@ -341,11 +341,11 @@ def _avaliar_alertas_telegram(dados: dict) -> None:
             f"▸ Risco iminente de desligamento térmico\n"
             f"▸ Verifique ventilação e obstrução do dissipador",
         )
-    elif temp >= 60:
+    elif temp >= 65:
         tg.send_if_needed(
             "temp_warn", "warning",
             "Temperatura Elevada — Inversor",
-            f"Temp atual: {temp:.1f} °C  |  Aviso: ≥ 60 °C\n"
+            f"Temp atual: {temp:.1f} °C  |  Aviso: ≥ 65 °C\n"
             f"▸ Confira a ventilação do ambiente de instalação",
         )
     else:

@@ -12,7 +12,7 @@ export interface Alert {
 }
 
 const I_MAX_PV = 26;     // A — limite por entrada MPPT (Deye SUN-10K)
-const TEMP_WARN = 60;    // °C — temperatura elevada (operação normal até ~55°C)
+const TEMP_WARN = 65;    // °C — temperatura elevada (zona de conforto até ~65°C)
 const TEMP_CRIT = 75;    // °C — risco de desligamento térmico (spec Deye SUN-10K)
 const V_GRID_MIN = 200;  // V — sub-tensão
 const V_GRID_MAX = 253;  // V — sobre-tensão (EN 50160: 230V ±10%)
