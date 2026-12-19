@@ -11,8 +11,8 @@ def arquivoChave = local.getProperty("chave.properties")
 if (arquivoChave) file(arquivoChave).withInputStream { chave.load(it) }
 
 // Aumente os dois a cada APK novo: o painel avisa quem estiver com versão menor
-def codigoVersao = 2
-def nomeVersao = "1.0.1"
+def codigoVersao = 3
+def nomeVersao = "1.0.2"
 
 android {
     namespace = "br.com.deyebridge.painel"

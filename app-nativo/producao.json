@@ -1,0 +1,5 @@
+{
+  "servidor": "https://solar.nereujr.com.br",
+  "local": "http://192.168.3.26:3000",
+  "certificado_sha256": "4059f4869aa8400f45de007a05da44f2276a2f2f9b21935a139494d4abe0a211"
+}

@@ -124,7 +124,7 @@ services:
     container_name: deye_tunel
     restart: unless-stopped
     profiles: ["tunel"]
-    command: tunnel --no-autoupdate run
+    command: tunnel --no-autoupdate --protocol http2 run
     networks:
       - solar_net
     environment:

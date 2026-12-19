@@ -32,5 +32,12 @@
                 <data android:scheme="https" android:host="${painel}" />
             </intent-filter>
         </activity>
+        <!-- A biblioteca ativa esta tela ao abrir; sem declarar aqui o app fecha na hora -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="true">
+            <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="https://${painel}/" />
+        </activity>
     </application>
 </manifest>
