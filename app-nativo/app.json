@@ -2,12 +2,12 @@
   "expo": {
     "name": "Deye Bridge",
     "slug": "app-solar",
-    "version": "2.0.1",
+    "version": "2.0.2",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "android": {
       "package": "br.com.deyebridge.painel",
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": ["POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"],
       "blockedPermissions": ["READ_CONTACTS", "RECORD_AUDIO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW"],
       "adaptiveIcon": {
@@ -28,7 +28,7 @@
       "expo-secure-store",
       "expo-background-task",
       "expo-status-bar",
-      ["expo-notifications", { "icon": "./assets/notificacao.png", "color": "#f59e0b" }],
+      ["expo-notifications", { "icon": "./assets/notificacao.png", "color": "#f59e0b", "sounds": ["./assets/alarme.wav"] }],
       ["expo-splash-screen", { "image": "./assets/splash-logo.png", "backgroundColor": "#0b1220", "imageWidth": 200, "resizeMode": "contain" }]
     ],
     "icon": "./assets/icon.png",

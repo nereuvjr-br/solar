@@ -8,13 +8,12 @@ import * as SecureStore from "expo-secure-store";
 import * as TaskManager from "expo-task-manager";
 
 import { api, cookieSalvo, escolherEndereco } from "./api";
-import { notificar } from "./notificar";
+import { notificar, notificarAviso } from "./notificar";
 import { SOL_ATE, SOL_DAS } from "./config";
 import type { AvisoServidor } from "./tipos";
 
 const NOME = "avisos-em-segundo-plano";
 const ULTIMO = "ultimo-aviso-visto";
-const GRAVIDADE = { critical: "Grave", warning: "Atenção", info: "Informação" } as const;
 
 /** Pergunta ao servidor pelos avisos novos (id maior que o último visto) e notifica. Devolve quantos notificou. */
 export async function verificarAvisos(): Promise<number> {
@@ -34,11 +33,14 @@ export async function verificarAvisos(): Promise<number> {
     .filter((a) => a.id > Number(visto) && !(noite && a.alert_id === "offline"))
     .sort((a, b) => a.id - b.id);
   if (maior > Number(visto)) await SecureStore.setItemAsync(ULTIMO, String(maior));
-  if (novos.length <= 3) {
-    for (const a of novos) await notificar(`${GRAVIDADE[a.severity]}: ${a.title}`, a.message);
-  } else {
-    await notificar(`${novos.length} avisos novos da usina`, novos.map((a) => a.title).join("; "));
-  }
+  // Uma notificação para cada aviso, do mais leve ao mais grave: o grave fica por último, no alto da lista do telefone.
+  // Passando de 8 de uma vez, os mais graves saem um a um e o resto vira um resumo.
+  const peso = { info: 0, warning: 1, critical: 2 } as const;
+  const ordem = [...novos].sort((x, y) => peso[y.severity] - peso[x.severity] || x.id - y.id);
+  const sozinhos = ordem.slice(0, 8).reverse();
+  const resto = ordem.slice(8);
+  if (resto.length) await notificar(`+${resto.length} avisos da usina`, resto.map((a) => a.title).join("; "));
+  for (const a of sozinhos) await notificarAviso(a);
   return novos.length;
 }
 
