@@ -112,6 +112,7 @@ export interface Usuario {
   login: string;
   criado_em: string;
   ultimo_acesso: string | null;
+  master: boolean;
 }
 
 export interface MonthlyAvgResponse {

@@ -35,6 +35,12 @@ from config import API_HOST, API_PORT
 _ROTAS_ABERTAS = {"/v1/acesso", "/v1/primeiro-usuario", "/v1/login", "/v1/logout"}
 
 
+def exigir_master(request: Request) -> None:
+    """Rotas de usuários e de configuração: só o master."""
+    if not request.state.usuario["master"]:
+        raise HTTPException(status_code=403, detail="Só o administrador pode fazer isso.")
+
+
 def exigir_sessao(request: Request) -> None:
     if request.scope["route"].path in _ROTAS_ABERTAS:
         return
@@ -126,8 +132,9 @@ class Credenciais(BaseModel):
     senha: str = Field(max_length=200)
 
 
-class PrimeiroUsuario(Credenciais):
+class PrimeiroUsuario(BaseModel):
     codigo: str = Field(max_length=50)
+    senha: str = Field(max_length=200)
 
 
 class NovaSenha(BaseModel):
@@ -140,14 +147,15 @@ class MinhaSenha(NovaSenha):
 
 @app.get("/v1/acesso", summary="Diz se falta criar o primeiro usuário", tags=["Acesso"])
 def get_acesso() -> dict:
-    return {"primeiro_acesso": usuarios.nenhum()}
+    primeiro = usuarios.nenhum()
+    return {"primeiro_acesso": primeiro, "master": usuarios.MASTER if primeiro else None}
 
 
 @app.post("/v1/primeiro-usuario", summary="Cria o primeiro usuário", tags=["Acesso"])
 def primeiro_usuario(dados: PrimeiroUsuario, request: Request, response: Response) -> dict:
     """Exige o código mostrado no terminal do servidor e só funciona enquanto não há usuários."""
-    _entrar(request, response, usuarios.criar_primeiro(dados.codigo, dados.login, dados.senha))
-    logger.info("Primeiro usuário criado.")
+    _entrar(request, response, usuarios.criar_primeiro(dados.codigo, dados.senha))
+    logger.info("Primeiro usuário (master) criado.")
     return {"ok": True}
 
 
@@ -185,19 +193,19 @@ def trocar_minha_senha(dados: MinhaSenha, request: Request) -> dict:
     return {"ok": True}
 
 
-@app.get("/v1/usuarios", summary="Lista os usuários", tags=["Acesso"])
+@app.get("/v1/usuarios", summary="Lista os usuários", tags=["Acesso"], dependencies=[Depends(exigir_master)])
 def get_usuarios() -> dict:
     return {"usuarios": usuarios.listar()}
 
 
-@app.post("/v1/usuarios", summary="Cria um usuário", tags=["Acesso"])
+@app.post("/v1/usuarios", summary="Cria um usuário", tags=["Acesso"], dependencies=[Depends(exigir_master)])
 def post_usuario(dados: Credenciais, request: Request) -> dict:
     novo = usuarios.criar(dados.login, dados.senha)
     logger.info("%s criou um usuário.", request.state.usuario["login"])
     return {"id": novo}
 
 
-@app.post("/v1/usuarios/{usuario_id}/senha", summary="Define novo PIN para outro usuário", tags=["Acesso"])
+@app.post("/v1/usuarios/{usuario_id}/senha", summary="Define novo PIN para outro usuário", tags=["Acesso"], dependencies=[Depends(exigir_master)])
 def post_senha_usuario(usuario_id: int, dados: NovaSenha, request: Request) -> dict:
     if usuario_id == request.state.usuario["id"]:
         raise HTTPException(status_code=400, detail="Para o seu próprio PIN, informe o atual.")
@@ -206,7 +214,7 @@ def post_senha_usuario(usuario_id: int, dados: NovaSenha, request: Request) -> d
     return {"ok": True}
 
 
-@app.delete("/v1/usuarios/{usuario_id}", summary="Exclui um usuário", tags=["Acesso"])
+@app.delete("/v1/usuarios/{usuario_id}", summary="Exclui um usuário", tags=["Acesso"], dependencies=[Depends(exigir_master)])
 def delete_usuario(usuario_id: int, request: Request) -> dict:
     if usuario_id == request.state.usuario["id"]:
         raise HTTPException(status_code=400, detail="Você não pode excluir o próprio usuário.")
@@ -512,6 +520,7 @@ def _current_config() -> dict:
     "/v1/config",
     summary="Configuração atual do sistema",
     tags=["Configuração"],
+    dependencies=[Depends(exigir_master)],
 )
 def get_config() -> dict:
     """
@@ -576,6 +585,7 @@ class ConfigPayload(BaseModel):
     "/v1/config",
     summary="Atualiza configuração em memória e no banco",
     tags=["Configuração"],
+    dependencies=[Depends(exigir_master)],
 )
 def post_config(payload: ConfigPayload) -> dict:
     """
@@ -616,6 +626,7 @@ import telegram_notifier as tg
     "/v1/telegram/test",
     summary="Envia mensagem de teste via Telegram",
     tags=["Configuração"],
+    dependencies=[Depends(exigir_master)],
 )
 def telegram_test() -> dict:
     """
@@ -767,6 +778,7 @@ def get_monthly_avg() -> dict:
     "/v1/test_connection",
     summary="Testa a conexão com o inversor",
     tags=["Configuração"],
+    dependencies=[Depends(exigir_master)],
 )
 def test_connection(payload: ConfigPayload) -> dict:
     """
@@ -824,6 +836,7 @@ def test_connection(payload: ConfigPayload) -> dict:
     "/v1/test_ws",
     summary="Testa conexão com servidor WebSocket",
     tags=["Configuração"],
+    dependencies=[Depends(exigir_master)],
 )
 async def test_ws(payload: ConfigPayload) -> dict:
     """

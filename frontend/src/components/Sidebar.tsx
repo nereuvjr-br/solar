@@ -142,7 +142,9 @@ export function Sidebar() {
 
       {/* Navegação */}
       <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
-        {NAV.map(({ href, label, icon: Icon }) => (
+        {NAV.filter(({ href }) => href !== "/config" || eu?.master).map(({ href, label: nome, icon: Icon }) => {
+          const label = href === "/usuarios" && !eu?.master ? "Meu PIN" : nome;
+          return (
           <Link
             key={href}
             href={href}
@@ -165,7 +167,8 @@ export function Sidebar() {
               </span>
             )}
           </Link>
-        ))}
+          );
+        })}
         <LinkApp className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-400 hover:text-white hover:bg-gray-800" />
       </nav>
 

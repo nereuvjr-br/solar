@@ -33,11 +33,11 @@ const post = <T>(path: string, body: unknown) =>
 
 export const api = {
   // Acesso
-  acesso:          () => get<{ primeiro_acesso: boolean }>("/acesso"),
-  primeiroUsuario: (codigo: string, login: string, senha: string) => post("/primeiro-usuario", { codigo, login, senha }),
+  acesso:          () => get<{ primeiro_acesso: boolean; master: string | null }>("/acesso"),
+  primeiroUsuario: (codigo: string, senha: string) => post("/primeiro-usuario", { codigo, senha }),
   login:           (login: string, senha: string) => post("/login", { login, senha }),
   logout:          () => post("/logout", {}),
-  eu:              () => get<{ id: number; login: string }>("/eu"),
+  eu:              () => get<{ id: number; login: string; master: boolean }>("/eu"),
   trocarMinhaSenha: (atual: string, senha: string) => post("/eu/senha", { atual, senha }),
   usuarios:        () => get<{ usuarios: Usuario[] }>("/usuarios"),
   criarUsuario:    (login: string, senha: string) => post("/usuarios", { login, senha }),

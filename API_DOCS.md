@@ -12,7 +12,7 @@ A API REST do Deye Bridge foi desenvolvida utilizando **FastAPI** e fornece aces
 
 Todas as rotas exigem login, menos `GET /v1/acesso`, `POST /v1/primeiro-usuario`, `POST /v1/login` e `POST /v1/logout`.
 O login abre uma sessão de 30 dias em um cookie `HttpOnly` chamado `sessao`, que deve ir em cada requisição.
-Todos os usuários têm o mesmo acesso. O tempo real (`/ws/dashboard`) usa a mesma sessão.
+Só o **master** (`nereuvjr`) cria e exclui usuários e mexe nas configurações; as rotas de `/v1/usuarios` (menos trocar o próprio PIN) e as de configuração respondem 403 para os demais. O tempo real (`/ws/dashboard`) usa a mesma sessão.
 
 No Docker, as portas 8000 e 8765 só respondem no próprio servidor. De fora, use a porta 3000: `/api/solar/*` leva a `/v1/*`.
 
@@ -23,15 +23,15 @@ No Docker, as portas 8000 e 8765 só respondem no próprio servidor. De fora, us
 | Rota | Corpo (JSON) | O que faz |
 |---|---|---|
 | `GET /v1/acesso` | | Diz se falta criar o primeiro usuário |
-| `POST /v1/primeiro-usuario` | `codigo`, `login`, `senha` | Cria o primeiro usuário, com o código mostrado no terminal da API |
+| `POST /v1/primeiro-usuario` | `codigo`, `senha` | Cria o master, com o código mostrado no terminal da API. O nome é sempre `nereuvjr` |
 | `POST /v1/login` | `login`, `senha` | Entra. `senha` é o PIN de 6 números. Após 5 erros em 15 minutos, responde 429 |
 | `POST /v1/logout` | | Encerra a sessão |
-| `GET /v1/eu` | | Usuário da sessão |
+| `GET /v1/eu` | | Usuário da sessão e se é o master |
 | `POST /v1/eu/senha` | `atual`, `senha` | Troca o próprio PIN e encerra as outras sessões |
-| `GET /v1/usuarios` | | Lista os usuários |
-| `POST /v1/usuarios` | `login`, `senha` | Cria um usuário |
-| `POST /v1/usuarios/{id}/senha` | `senha` | Define novo PIN para outro usuário |
-| `DELETE /v1/usuarios/{id}` | | Exclui um usuário e encerra o acesso dele |
+| `GET /v1/usuarios` | | Lista os usuários (master) |
+| `POST /v1/usuarios` | `login`, `senha` | Cria um usuário (master) |
+| `POST /v1/usuarios/{id}/senha` | `senha` | Define novo PIN para outro usuário (master) |
+| `DELETE /v1/usuarios/{id}` | | Exclui um usuário e encerra o acesso dele (master) |
 
 Exemplo: `curl -c cookies -H 'Content-Type: application/json' -d '{"login":"...","senha":"..."}' http://localhost:8000/v1/login` e depois `curl -b cookies http://localhost:8000/v1/current`.
 

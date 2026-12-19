@@ -59,6 +59,7 @@ services:
       - API_PORT=8000
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - USUARIO_MASTER=${USUARIO_MASTER:-nereuvjr}
     depends_on:
       - collector
 

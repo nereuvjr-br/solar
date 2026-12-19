@@ -56,7 +56,7 @@ function Linha({ u, sou, recarregar }: { u: Usuario; sou: boolean; recarregar: (
     <li className="py-3 space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="text-sm text-slate-100 break-all">{u.login}{sou && <span className="text-slate-400"> (você)</span>}</p>
+          <p className="text-sm text-slate-100 break-all">{u.login}{u.master && <span className="text-slate-400"> (administrador)</span>}{sou && <span className="text-slate-400"> (você)</span>}</p>
           <p className="text-xs text-slate-400">{u.ultimo_acesso ? `Último login em ${dataBR(u.ultimo_acesso)} às ${u.ultimo_acesso.slice(11, 16)}` : "Nunca entrou"}</p>
         </div>
         {!sou && acao === null && (
@@ -138,20 +138,33 @@ function MinhaSenha() {
 
 export default function UsuariosPage() {
   const { data: eu } = useEu();
-  const { data, error, mutate } = useSWR("usuarios", () => api.usuarios());
+  if (!eu) return null;
+  return eu.master ? <Administrar eu={eu} /> : <Pagina titulo="Meu PIN" texto="Troque o PIN de acesso ao painel."><Secao titulo="Trocar o PIN"><MinhaSenha /></Secao></Pagina>;
+}
+
+function Pagina({ titulo, texto, children }: { titulo: string; texto: string; children: React.ReactNode }) {
   return (
     <div className="p-4 md:p-6 max-w-3xl mx-auto space-y-5">
       <header>
-        <h1 className="text-2xl font-bold text-white">Usuários</h1>
-        <p className="text-sm text-slate-400">Quem está na lista entra no painel. Todos têm o mesmo acesso, inclusive a esta página.</p>
+        <h1 className="text-2xl font-bold text-white">{titulo}</h1>
+        <p className="text-sm text-slate-400">{texto}</p>
       </header>
+      {children}
+    </div>
+  );
+}
+
+function Administrar({ eu }: { eu: { id: number } }) {
+  const { data, error, mutate } = useSWR("usuarios", () => api.usuarios());
+  return (
+    <Pagina titulo="Usuários" texto="Só você, como administrador, cria e exclui usuários. Os outros usam o resto do painel e trocam o próprio PIN.">
       <Secao titulo="Quem tem acesso">
         {error ? <p role="alert" className="text-sm text-red-300">{error.message}</p>
           : !data ? <p className="text-sm text-slate-400">Carregando…</p>
-          : <ul className="divide-y divide-slate-800 -my-3">{data.usuarios.map((u) => <Linha key={u.id} u={u} sou={u.id === eu?.id} recarregar={() => mutate()} />)}</ul>}
+          : <ul className="divide-y divide-slate-800 -my-3">{data.usuarios.map((u) => <Linha key={u.id} u={u} sou={u.id === eu.id} recarregar={() => mutate()} />)}</ul>}
       </Secao>
       <Secao titulo="Novo usuário"><Novo recarregar={() => mutate()} /></Secao>
       <Secao titulo="Meu PIN"><MinhaSenha /></Secao>
-    </div>
+    </Pagina>
   );
 }

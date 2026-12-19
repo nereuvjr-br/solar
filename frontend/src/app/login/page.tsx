@@ -24,7 +24,7 @@ export default function LoginPage() {
     if (primeiro && senha !== repetida) return setErro("Os PINs não são iguais.");
     setEnviando(true);
     try {
-      await (primeiro ? api.primeiroUsuario(codigo, login, senha) : api.login(login, senha));
+      await (primeiro ? api.primeiroUsuario(codigo, senha) : api.login(login, senha));
       window.location.replace("/");
     } catch (e) {
       setErro((e as Error).message);
@@ -50,8 +50,10 @@ export default function LoginPage() {
               <Input label="Código de instalação" value={codigo} onChange={(e) => setCodigo(e.target.value)} required autoFocus
                 autoComplete="off" hint="Aparece no registro do contêiner deye_api, no servidor" />
             )}
-            <Input label="Usuário" value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus={!primeiro}
-              autoComplete="username" autoCapitalize="none" spellCheck={false} />
+            {primeiro ? (
+              <Input label="Usuário" value={data?.master ?? ""} readOnly hint="O primeiro usuário é o administrador" />
+            ) : <Input label="Usuário" value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus={!primeiro}
+              autoComplete="username" autoCapitalize="none" spellCheck={false} />}
             <Input label="PIN" type="password" inputMode="numeric" value={senha} onChange={(e) => setSenha(e.target.value)} required
               autoComplete={primeiro ? "new-password" : "current-password"} hint={primeiro ? "6 números" : undefined} />
             {primeiro && (

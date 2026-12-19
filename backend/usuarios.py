@@ -1,17 +1,19 @@
 """
 usuarios.py — Usuários, senhas e sessões do painel.
 
-Todos os usuários têm o mesmo acesso. A senha é guardada com scrypt e a sessão
+Só o master (USUARIO_MASTER) cria usuários e mexe nas configurações; os outros veem o resto
+do painel. O PIN é guardada com scrypt e a sessão
 é um código aleatório em cookie, do qual o banco só guarda o hash.
 
-Pelo terminal (ex.: ninguém lembra a senha):
+Pelo terminal (ex.: ninguém lembra o PIN; só aqui se cria o master):
   python usuarios.py listar
-  python usuarios.py criar <usuario>
+  python usuarios.py criar <usuario>   (é aqui que se cria o master, se ele ainda não existir)
   python usuarios.py senha <usuario>
 """
 
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import sqlite3
@@ -25,6 +27,8 @@ from typing import Optional
 import db
 
 COOKIE = "sessao"
+# O único usuário que gerencia usuários e configurações. O nome fica reservado.
+MASTER = os.getenv("USUARIO_MASTER", "nereuvjr").strip().lower()
 DURACAO_SESSAO_S = 30 * 24 * 3600
 
 SENHA_MAX = 128
@@ -93,6 +97,10 @@ def _normalizar(login: str) -> str:
     return login.strip().lower()
 
 
+def eh_master(login: str) -> bool:
+    return _normalizar(login) == MASTER
+
+
 def _validar_login(login: str) -> str:
     login = _normalizar(login)
     if not _LOGIN_OK.fullmatch(login):
@@ -143,12 +151,13 @@ def avisar_codigo() -> None:
         print(f"\n>>> Código para criar o primeiro usuário: {_codigo_instalacao}\n", flush=True)
 
 
-def criar_primeiro(codigo: str, login: str, senha: str) -> int:
+def criar_primeiro(codigo: str, senha: str) -> int:
+    """O primeiro usuário é sempre o master."""
     _contar_tentativa("codigo de instalacao")
     if not hmac.compare_digest(codigo.strip().upper().encode(), _codigo_instalacao.encode()):
         raise Erro("Código de instalação incorreto.")
     _limpar_tentativas("codigo de instalacao")
-    login = _validar_login(login)
+    login = _validar_login(MASTER)
     _validar_senha(senha)
     with closing(db.get_connection()) as c, c:
         cur = c.execute(
@@ -163,11 +172,15 @@ def criar_primeiro(codigo: str, login: str, senha: str) -> int:
 
 def listar() -> list:
     with closing(db.get_connection()) as c:
-        return [dict(r) for r in c.execute("SELECT id, login, criado_em, ultimo_acesso FROM usuarios ORDER BY login")]
+        return [{**r, "master": eh_master(r["login"])}
+                for r in map(dict, c.execute("SELECT id, login, criado_em, ultimo_acesso FROM usuarios ORDER BY login"))]
 
 
-def criar(login: str, senha: str) -> int:
+def criar(login: str, senha: str, permitir_master: bool = False) -> int:
+    """O nome do master só pode ser criado pelo terminal do servidor."""
     login = _validar_login(login)
+    if eh_master(login) and not permitir_master:
+        raise Erro("Esse nome é reservado.")
     _validar_senha(senha)
     try:
         with closing(db.get_connection()) as c, c:
@@ -234,7 +247,7 @@ def da_sessao(codigo: Optional[str]) -> Optional[dict]:
         u = c.execute(
             "SELECT u.id, u.login FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id "
             "WHERE s.codigo = ? AND s.expira_em > ?", (_hash(codigo), int(time.time()))).fetchone()
-    return dict(u) if u else None
+    return {**dict(u), "master": eh_master(u["login"])} if u else None
 
 
 def fechar_sessao(codigo: Optional[str]) -> None:
@@ -258,7 +271,7 @@ def _terminal(args: list) -> None:
         if senha != getpass("Repita o PIN: "):
             raise Erro("Os PINs não são iguais.")
         if args[0] == "criar":
-            criar(args[1], senha)
+            criar(args[1], senha, permitir_master=True)
         else:
             alvo = next((u for u in listar() if u["login"] == _normalizar(args[1])), None)
             if not alvo:

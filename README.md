@@ -297,6 +297,6 @@ WS_SERVER_URL=http://localhost:8765   # o tempo real passa pelo frontend
 
 ## Usuários e acesso pela internet
 
-- **Primeiro usuário:** abra o painel e use o código que aparece com `docker logs deye_api 2>&1 | grep Código`. Os demais são criados na página **Usuários**.
+- **Administrador (master):** o primeiro usuário é sempre o `nereuvjr` (mude com `USUARIO_MASTER` no `.env`). Abra o painel e use o código que aparece com `docker logs deye_api 2>&1 | grep Código`. Só ele cria usuários na página **Usuários** e mexe em **Configuração**; os outros veem o resto do painel e trocam o próprio PIN.
 - **Ninguém lembra o PIN:** `docker exec -it deye_api python usuarios.py senha <usuario>`.
 - **Domínio:** aponte o proxy HTTPS só para a porta 3000, com suporte a WebSocket e enviando `X-Forwarded-Proto`. As portas 8000 e 8765 ficam restritas ao servidor.

@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useTransition } from "react";
 import { api } from "@/lib/api";
+import { SoAdministrador, useEu } from "@/components/Acesso";
 import type { SystemConfig } from "@/types/telemetry";
 import { Input, Toggle } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
@@ -76,6 +77,12 @@ const DEFAULT_CONFIG: SystemConfig = {
 };
 
 export default function ConfigPage() {
+  const { data: eu } = useEu();
+  if (!eu) return null;
+  return eu.master ? <Configuracao /> : <SoAdministrador />;
+}
+
+function Configuracao() {
   const [activeTab, setActiveTab] = useState<TabId>("conexao");
   const [cfg, setCfg]         = useState<SystemConfig>(DEFAULT_CONFIG);
   const [saved, setSaved]     = useState(false);
