@@ -1,9 +1,11 @@
 "use client";
 // src/components/Acesso.tsx — Só mostra o painel depois de confirmar a sessão
 
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
 import { api } from "@/lib/api";
+import { AvisoAtualizacao, guardarVersaoDoApp } from "@/components/AvisoAtualizacao";
 import { Sidebar } from "@/components/Sidebar";
 
 export const useEu = () => useSWR("eu", () => api.eu());
@@ -25,12 +27,21 @@ function Painel({ children }: { children: React.ReactNode }) {
   return (
     <>
       <Sidebar />
-      <main className="flex-1 min-w-0 peer-[.menu]:pt-14 md:peer-[.menu]:pt-0 md:peer-[.menu]:pl-64">{children}</main>
+      <main className="flex-1 min-w-0 peer-[.menu]:pt-14 md:peer-[.menu]:pt-0 md:peer-[.menu]:pl-64">
+        <AvisoAtualizacao />
+        {children}
+      </main>
     </>
   );
 }
 
 export function Acesso({ children }: { children: React.ReactNode }) {
-  if (usePathname() === "/login") return <main className="flex-1 min-w-0">{children}</main>;
+  const pathname = usePathname();
+  useEffect(() => {
+    guardarVersaoDoApp();
+    // Só existe em https ou localhost
+    navigator.serviceWorker?.register("/sw.js").catch(() => {});
+  }, []);
+  if (pathname === "/login") return <main className="flex-1 min-w-0">{children}</main>;
   return <Painel>{children}</Painel>;
 }

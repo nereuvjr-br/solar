@@ -13,6 +13,7 @@ import { useLeitura } from "@/hooks/useLeitura";
 import { useSunriseSunset } from "@/hooks/useSunriseSunset";
 import { useAlerts, type Alert } from "@/hooks/useAlerts";
 import { AlertPanel } from "@/components/AlertPanel";
+import { CartaoApp } from "@/components/BaixarApp";
 import { EnergyFlow } from "@/components/EnergyFlow";
 import { Glossario, Recolhido } from "@/components/Recolhido";
 import { WeatherCard } from "@/components/WeatherCard";
@@ -64,6 +65,7 @@ export default function InicioPage() {
         nascer={sol ? horaLocal(sol.sunrise) : null} />
 
       <AlertPanel alerts={avisos} />
+      <CartaoApp />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Indicador rotulo="Energia gerada hoje" valor={num(geradoHoje, 1)} unidade="kWh" progresso={pct}

@@ -130,3 +130,7 @@ volumes/
 *.crt
 *.p12
 secrets/
+
+# Aplicativo Android gerado (contém o domínio da instalação)
+aplicativo/
+*.apk

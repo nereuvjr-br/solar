@@ -24,6 +24,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { LinkApp } from "@/components/BaixarApp";
 import { useEu } from "@/components/Acesso";
 import { useLeitura } from "@/hooks/useLeitura";
 import { num } from "@/lib/format";
@@ -165,6 +166,7 @@ export function Sidebar() {
             )}
           </Link>
         ))}
+        <LinkApp className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-400 hover:text-white hover:bg-gray-800" />
       </nav>
 
       {/* Logout / User Area */}

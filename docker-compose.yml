@@ -104,6 +104,12 @@ services:
       # Proxy interno entre containers (Next.js rewrites → api)
       - PYTHON_API_URL=http://api:8000
       - WS_SERVER_URL=http://ws_server:8765
+      # Vínculo do aplicativo Android com o domínio (ver android/README.md)
+      - ANDROID_APP_ID=${ANDROID_APP_ID:-}
+      - ANDROID_CERT_SHA256=${ANDROID_CERT_SHA256:-}
+    volumes:
+      # Coloque aqui o deye-bridge.apk para o painel oferecer o download
+      - ./aplicativo:/app/public/aplicativo:ro
     depends_on:
       - api
       - ws_server
