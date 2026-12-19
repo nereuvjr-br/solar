@@ -300,3 +300,11 @@ WS_SERVER_URL=http://localhost:8765   # o tempo real passa pelo frontend
 - **Administrador (master):** o primeiro usuário é sempre o `nereuvjr` (mude com `USUARIO_MASTER` no `.env`). Abra o painel e use o código que aparece com `docker logs deye_api 2>&1 | grep Código`. Só ele cria usuários na página **Usuários** e mexe em **Configuração**; os outros veem o resto do painel e trocam o próprio PIN.
 - **Ninguém lembra o PIN:** `docker exec -it deye_api python usuarios.py senha <usuario>`.
 - **Domínio:** aponte o proxy HTTPS só para a porta 3000, com suporte a WebSocket e enviando `X-Forwarded-Proto`. As portas 8000 e 8765 ficam restritas ao servidor.
+
+---
+
+## Aplicativo Android
+
+O aplicativo nativo fica em [`app-nativo/`](app-nativo/README.md): todas as telas do painel, avisos como notificação do celular
+(com o aplicativo fechado também) e login automático. Os APKs são entregues pelo próprio site em `/aplicativo/deye-bridge.apk`
+(a pasta `aplicativo/` não vai para o Git); o aplicativo avisa quando há versão nova. Como gerar e publicar: `app-nativo/README.md`.

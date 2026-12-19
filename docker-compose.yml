@@ -105,7 +105,7 @@ services:
       # Proxy interno entre containers (Next.js rewrites → api)
       - PYTHON_API_URL=http://api:8000
       - WS_SERVER_URL=http://ws_server:8765
-      # Vínculo do aplicativo Android com o domínio (ver android/README.md)
+      # Vínculo do aplicativo Android com o domínio (vale para quem ainda usa o aplicativo antigo; o nativo está em app-nativo/)
       - ANDROID_APP_ID=${ANDROID_APP_ID:-}
       - ANDROID_CERT_SHA256=${ANDROID_CERT_SHA256:-}
     volumes:
