@@ -8,6 +8,7 @@ import mockData from "../config/mockData.json";
 export type ConnectionStatus = "connecting" | "online" | "offline" | "mock";
 
 const RECONNECT_DELAY_MS = 3000;
+const SESSAO_ENCERRADA = 4401;
 const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 export function useSolarTelemetry() {
@@ -20,7 +21,8 @@ export function useSolarTelemetry() {
 
   const connect = useCallback(() => {
     if (!mountedRef.current) return;
-    const url = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8765/ws/dashboard";
+    // Mesmo endereço do painel: funciona na rede local e no domínio com https
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/dashboard`;
     setStatus("connecting");
 
     const ws = new WebSocket(url);
@@ -39,9 +41,13 @@ export function useSolarTelemetry() {
       } catch { /* ignora JSON inválido */ }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (!mountedRef.current) return;
       setStatus("offline");
+      if (ev.code === SESSAO_ENCERRADA) {
+        window.location.replace("/login");
+        return;
+      }
       timerRef.current = setTimeout(connect, RECONNECT_DELAY_MS);
     };
 

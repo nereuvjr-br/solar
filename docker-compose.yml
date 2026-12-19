@@ -29,12 +29,14 @@ services:
       - INVERTER_IP=${INVERTER_IP:-192.168.1.100}
       - INVERTER_PORT=${INVERTER_PORT:-8899}
       - LOGGER_SN=${LOGGER_SN:-2918759510}
-      - INTERVALO_NORMAL_S=${INTERVALO_NORMAL_S:-30}
+      - INTERVALO_NORMAL_S=${INTERVALO_NORMAL_S:-2}
+      - INTERVALO_BANCO_S=${INTERVALO_BANCO_S:-10}
       - INTERVALO_NOTURNO_S=${INTERVALO_NOTURNO_S:-300}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       # collector usa network_mode: host, então acessa ws_server pelo IP do host na porta mapeada
       - WS_SERVER_URL=ws://localhost:8765/ws/device
+      - WS_SECRET_TOKEN=${WS_SECRET_TOKEN:-meu-token-secreto}
 
   # ── Módulo API (FastAPI + Uvicorn) ──────────────────────────────────────────
   api:
@@ -47,7 +49,7 @@ services:
     networks:
       - solar_net
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"                       # só no servidor; de fora, tudo passa pela porta 3000
     volumes:
       - solar_data:/data
     environment:
@@ -55,7 +57,6 @@ services:
       - TZ=${TZ:-America/Sao_Paulo}
       - API_HOST=0.0.0.0
       - API_PORT=8000
-      - SECRET_KEY=${SECRET_KEY:-changeme-in-production}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
     depends_on:
@@ -72,7 +73,7 @@ services:
     networks:
       - solar_net
     ports:
-      - "8765:8765"
+      - "127.0.0.1:8765:8765"                       # usado pelo collector (network_mode: host)
     volumes:
       - solar_data:/data
     environment:
@@ -90,8 +91,8 @@ services:
       args:
         # PYTHON_API_URL: resolvido em build time pelo next.config.ts (rewrites)
         - PYTHON_API_URL=http://api:8000
-        # URL do WS: aponta para o HOST (acesso externo ao browser)
-        - NEXT_PUBLIC_WS_URL=ws://${HOST_IP:-localhost}:8765/ws/dashboard
+        # O tempo real passa pelo próprio frontend, no mesmo endereço do painel
+        - WS_SERVER_URL=http://ws_server:8765
         - NEXT_PUBLIC_USE_MOCK=false
     container_name: deye_frontend
     restart: unless-stopped
@@ -102,6 +103,24 @@ services:
     environment:
       # Proxy interno entre containers (Next.js rewrites → api)
       - PYTHON_API_URL=http://api:8000
+      - WS_SERVER_URL=http://ws_server:8765
     depends_on:
       - api
       - ws_server
+
+  # ── Túnel Cloudflare (opcional) ─────────────────────────────────────────────
+  # Publica o painel em um domínio com HTTPS, sem abrir portas no roteador.
+  # Para ligar, defina no .env: COMPOSE_PROFILES=tunel e TUNNEL_TOKEN=<token>.
+  # No painel da Cloudflare, aponte o domínio para http://frontend:3000
+  tunel:
+    image: cloudflare/cloudflared:latest
+    container_name: deye_tunel
+    restart: unless-stopped
+    profiles: ["tunel"]
+    command: tunnel --no-autoupdate run
+    networks:
+      - solar_net
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
+    depends_on:
+      - frontend

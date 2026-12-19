@@ -2,7 +2,8 @@
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN npm ci --prefer-offline
+# package-lock.json não é versionado; usa npm ci apenas quando ele existir
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 
 # ─── Stage 2: build ───────────────────────────────────────────────────────────
 FROM node:20-alpine AS builder
@@ -12,11 +13,11 @@ COPY . .
 
 # Todas as variáveis abaixo são injetadas em BUILD TIME (next.config.ts é avaliado durante o build)
 ARG PYTHON_API_URL=http://api:8000
-ARG NEXT_PUBLIC_WS_URL=ws://localhost:8765/ws/dashboard
+ARG WS_SERVER_URL=http://ws_server:8765
 ARG NEXT_PUBLIC_USE_MOCK=false
 
 ENV PYTHON_API_URL=$PYTHON_API_URL
-ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
+ENV WS_SERVER_URL=$WS_SERVER_URL
 ENV NEXT_PUBLIC_USE_MOCK=$NEXT_PUBLIC_USE_MOCK
 ENV NEXT_TELEMETRY_DISABLED=1
 

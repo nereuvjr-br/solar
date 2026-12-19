@@ -292,5 +292,11 @@ export default function Dashboard() {
 
 Defina a URL no `.env.local` do Next.js:
 ```env
-NEXT_PUBLIC_WS_URL=ws://seu-servidor-nuvem.com:8765/ws/dashboard
+WS_SERVER_URL=http://localhost:8765   # o tempo real passa pelo frontend
 ```
+
+## Usuários e acesso pela internet
+
+- **Primeiro usuário:** abra o painel e use o código que aparece com `docker logs deye_api 2>&1 | grep Código`. Os demais são criados na página **Usuários**.
+- **Ninguém lembra o PIN:** `docker exec -it deye_api python usuarios.py senha <usuario>`.
+- **Domínio:** aponte o proxy HTTPS só para a porta 3000, com suporte a WebSocket e enviando `X-Forwarded-Proto`. As portas 8000 e 8765 ficam restritas ao servidor.

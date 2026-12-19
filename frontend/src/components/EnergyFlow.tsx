@@ -1,84 +1,32 @@
+// src/components/EnergyFlow.tsx — O caminho da energia, em três passos
 "use client";
 
-import { Sun, Zap, Share2 } from "lucide-react";
-import { TelemetryRecord } from "@/types/telemetry";
+import { ChevronRight, Home, PanelsTopLeft, Zap } from "lucide-react";
 
-interface EnergyFlowProps {
-  data: TelemetryRecord;
-}
-
-export function EnergyFlow({ data }: EnergyFlowProps) {
-  const isGenerating = data.p_ativa_total > 0;
-  
+export function EnergyFlow({ gerando }: { gerando: boolean }) {
+  const passos = [
+    { icone: <PanelsTopLeft size={26} />, nome: "Placas",      texto: "captam o sol" },
+    { icone: <Zap size={26} />,           nome: "Inversor",    texto: "deixa a energia pronta para uso" },
+    { icone: <Home size={26} />,          nome: "Casa e rede", texto: "a casa usa; a sobra vira crédito" },
+  ];
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 relative overflow-hidden w-full h-full flex flex-col justify-center">
-      <h3 className="text-sm font-medium text-slate-400 mb-3 uppercase tracking-wider">
-        Fluxo de Energia
-      </h3>
-
-      <div className="flex items-center justify-between relative">
-        {/* Painéis DC */}
-        <div className="flex flex-col items-center z-10">
-          <div className={`p-4 rounded-full ${isGenerating ? 'bg-yellow-500/20 text-yellow-500 animate-pulse' : 'bg-slate-800 text-slate-500'}`}>
-            <Sun size={32} />
-          </div>
-          <span className="mt-2 text-xs font-semibold text-slate-300">PAINÉIS (DC)</span>
-          <span className="text-lg font-bold text-white">
-            {(data.p_pv1 + data.p_pv2).toLocaleString()} W
-          </span>
-        </div>
-
-        {/* Linha DC -> Inversor */}
-        <div className="flex-1 h-1 bg-slate-800 relative overflow-hidden mx-4">
-          {isGenerating && (
-            <div className="absolute inset-0 bg-yellow-400/50 animate-flow-right" 
-                 style={{ width: '30%', animation: 'flow-right 2s linear infinite' }} />
+    <ol className="flex items-start justify-between gap-1">
+      {passos.map((p, i) => (
+        <li key={p.nome} className="contents">
+          {i > 0 && (
+            <ChevronRight size={22} aria-hidden
+              className={`shrink-0 mt-4 ${gerando ? "text-solar-400 motion-safe:animate-pulse" : "text-slate-600"}`} />
           )}
-        </div>
-
-        {/* Inversor */}
-        <div className="flex flex-col items-center z-10">
-          <div className={`p-4 rounded-full ${isGenerating ? 'bg-solar-500/20 text-solar-500' : 'bg-slate-800 text-slate-500'}`}>
-            <Zap size={32} />
+          <div className="flex-1 min-w-0 text-center">
+            <span className={`inline-flex items-center justify-center w-14 h-14 rounded-full ${
+              gerando ? "bg-solar-500/20 text-solar-400" : "bg-slate-800 text-slate-400"}`}>
+              {p.icone}
+            </span>
+            <p className="text-sm font-semibold text-white mt-2">{p.nome}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{p.texto}</p>
           </div>
-          <span className="mt-2 text-xs font-semibold text-slate-300">INVERSOR</span>
-          <span className="text-lg font-bold text-white">
-            {data.p_ativa_total.toLocaleString()} W
-          </span>
-        </div>
-
-        {/* Linha Inversor -> Rede */}
-        <div className="flex-1 h-1 bg-slate-800 relative overflow-hidden mx-4">
-          {isGenerating && (
-            <div className="absolute inset-0 bg-solar-400/50 animate-flow-right"
-                 style={{ width: '30%', animation: 'flow-right 2s linear infinite' }} />
-          )}
-        </div>
-
-        {/* Rede AC */}
-        <div className="flex flex-col items-center z-10">
-          <div className={`p-4 rounded-full ${isGenerating ? 'bg-blue-500/20 text-blue-500' : 'bg-slate-800 text-slate-500'}`}>
-            <Share2 size={32} />
-          </div>
-          <span className="mt-2 text-xs font-semibold text-slate-300">REDE (AC)</span>
-          <div className="flex items-center gap-1">
-             <span className="text-lg font-bold text-white">
-                {isGenerating ? 'INJETANDO' : 'STANDBY'}
-             </span>
-             {isGenerating && <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />}
-          </div>
-        </div>
-      </div>
-      
-      <style jsx>{`
-        @keyframes flow-right {
-          0% { transform: translateX(-100%); }
-          100% { transform: translateX(333%); }
-        }
-        .animate-flow-right {
-          animation: flow-right 1.5s linear infinite;
-        }
-      `}</style>
-    </div>
+        </li>
+      ))}
+    </ol>
   );
 }

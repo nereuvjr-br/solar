@@ -78,11 +78,6 @@ export interface SystemConfig {
   latitude?:        number;
   longitude?:       number;
   // Segurança / Acesso
-  admin_user?:                  string;
-  admin_password?:              string;
-  jwt_secret_key?:              string;
-  jwt_algorithm?:               string;
-  access_token_expire_minutes?: number;
   // Blocos Modbus
   bloco_a_start?:   number;
   bloco_a_count?:   number;
@@ -112,9 +107,11 @@ export interface SystemConfig {
   reg_pf?:          number;
 }
 
-export interface LoginResponse {
-  access_token: string;
-  token_type: string;
+export interface Usuario {
+  id: number;
+  login: string;
+  criado_em: string;
+  ultimo_acesso: string | null;
 }
 
 export interface MonthlyAvgResponse {
@@ -192,4 +189,84 @@ export interface LogsStatsResponse {
   por_nivel:  Partial<Record<LogLevel, number>>;
   por_source: Record<string, number>;
   sources:    string[];
+}
+
+// ─── Usina ────────────────────────────────────────────────────────────────────
+
+export interface DiaGeracao {
+  dia: string;
+  kwh: number;
+  pico_ac_w: number;
+  pico_dc_w: number;
+  temp_max_c: number;
+  i_mppt_max_a: number;
+  primeira_leitura: string;
+  leituras: number;
+}
+
+export interface Usina {
+  placas: number;
+  placa_wp: number;
+  kwp: number;
+  inversor_w: number;
+  i_max_mppt_a: number;
+  inicio: string;
+  dias: number;
+  previsto_dia_kwh: number;
+  previsto_mes_kwh: number;
+  entradas: { amostras: number; vazia: 1 | 2 | null; i_max_a: number | null };
+  mes: { kwh: number; dias_medidos: number; desde: string | null; previsto_kwh: number };
+  e_total_kwh: number | null;
+  previsto_total_kwh: number | null;
+  desempenho_pct: number | null;
+  perda_total_kwh: number | null;
+  media_mes_kwh: number | null;
+  perda_mes_kwh: number | null;
+}
+
+// ─── Faturas ──────────────────────────────────────────────────────────────────
+
+export interface Fatura {
+  uc: string;
+  referencia: string;
+  papel: "geradora" | "recebedora";
+  cidade: string;
+  leitura_inicio: string | null;
+  leitura_fim: string | null;
+  dias: number | null;
+  vencimento: string;
+  valor_total: number;
+  consumo_kwh: number;
+  tarifa: number | null;
+  injetado_kwh: number | null;
+  compensado_kwh: number;
+  credito_rs: number;
+  ajuste_gd_rs: number;
+  cip_rs: number;
+  bandeira_rs: number;
+  encargos_rs: number;
+  saldo_kwh: number | null;
+  pago_cheio_kwh: number;
+  economia_rs: number;
+  energia_rs: number;
+  sobra_kwh: number | null;
+  recebido_kwh: number | null;
+  geracao_kwh: number | null;
+  autoconsumo_kwh: number | null;
+}
+
+export interface FaturasResumo {
+  unidades: { uc: string; papel: Fatura["papel"]; cidade: string }[];
+  faturas: Fatura[];
+  historico: { uc: string; referencia: string; kwh: number }[];
+  totais: {
+    meses: string[];
+    injetado_kwh: number; consumo_kwh: number; compensado_kwh: number; pago_cheio_kwh: number;
+    pago_rs: number; economia_rs: number; ajuste_gd_rs: number; cip_rs: number;
+    encargos_rs: number; energia_rs: number;
+  };
+  consumo_medio_mes: number | null;
+  injetado_medio_mes: number | null;
+  saldo_atual_kwh: number;
+  economia_por_kwh: number | null;
 }

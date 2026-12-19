@@ -17,47 +17,32 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import websockets
-from fastapi import FastAPI, Query, HTTPException, Body, Depends, status
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from jose import JWTError, jwt
-from passlib.context import CryptContext
-from pydantic import BaseModel
+from fastapi import FastAPI, Query, HTTPException, Body, Depends, File, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from pysolarmanv5 import PySolarmanV5
 
 import db
 import config
+import faturas
 import log_manager
-from config import API_HOST, API_PORT, JWT_SECRET_KEY, JWT_ALGORITHM
+import usina
+import usuarios
+from config import API_HOST, API_PORT
 
-# ─── Configuração de Segurança ────────────────────────────────────────────────
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="v1/login")
+# ─── Acesso ───────────────────────────────────────────────────────────────────
+# Toda rota exige sessão; só estas ficam abertas
+_ROTAS_ABERTAS = {"/v1/acesso", "/v1/primeiro-usuario", "/v1/login", "/v1/logout"}
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
-    to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=15)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
-    return encoded_jwt
 
-async def get_current_user(token: str = Depends(oauth2_scheme)):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Credenciais inválidas ou token expirado",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-        return username
-    except JWTError:
-        raise credentials_exception
+def exigir_sessao(request: Request) -> None:
+    if request.scope["route"].path in _ROTAS_ABERTAS:
+        return
+    usuario = usuarios.da_sessao(request.cookies.get(usuarios.COOKIE))
+    if not usuario:
+        raise HTTPException(status_code=401, detail="Entre no painel para continuar.")
+    request.state.usuario = usuario
+
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log_manager.init_logging()
@@ -72,16 +57,8 @@ app = FastAPI(
         "acumuladores de energia e telemetria de saúde."
     ),
     version="2.0.0",
+    dependencies=[Depends(exigir_sessao)],
 )
-
-# CORS — permite que o frontend (ex: Next.js em localhost:3000) consuma a API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],   # Restrinja para o domínio real em produção
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
-)
-
 
 # ─── Startup ──────────────────────────────────────────────────────────────────
 
@@ -89,7 +66,10 @@ app.add_middleware(
 def on_startup() -> None:
     """Garante que o banco e a tabela existam ao iniciar a API."""
     db.init_db()
-    
+    faturas.init_schema()
+    usuarios.init_schema()
+    usuarios.avisar_codigo()
+
     # Carrega configurações salvas no banco para o módulo config (Persistence)
     try:
         saved_configs = db.obter_configs()
@@ -118,7 +98,7 @@ def on_startup() -> None:
                         )
                         continue
                 setattr(config, conf_key, val)
-                logger.info("Config restaurado do banco: %s = %r", conf_key, val)
+                logger.info("Config restaurado do banco: %s", conf_key)
     except Exception as e:
         logger.error("Falha ao restaurar configurações do banco: %s", str(e))
 
@@ -127,28 +107,112 @@ def on_startup() -> None:
 
 # ─── Endpoints v1 ─────────────────────────────────────────────────────────────
 
-@app.post("/v1/login", summary="Realiza login e retorna token JWT", tags=["Segurança"])
-async def login(form_data: OAuth2PasswordRequestForm = Depends()):
-    # Verifica contra o config.py (em um sistema real, buscaria no banco)
-    # Mas para persistência, podemos usar o mesmo esquema das configs no banco
-    
-    # Busca senha salva no banco se existir, senão usa a do config.py
-    configs = db.obter_configs()
-    stored_user = configs.get("admin_user", config.ADMIN_USER)
-    stored_pass = configs.get("admin_password", config.ADMIN_PASSWORD)
+@app.exception_handler(usuarios.Erro)
+def _erro_usuarios(_: Request, e: usuarios.Erro) -> JSONResponse:
+    return JSONResponse({"detail": str(e)}, status_code=429 if isinstance(e, usuarios.MuitasTentativas) else 400)
 
-    if form_data.username != stored_user or form_data.password != stored_pass:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Usuário ou senha incorretos",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
-    access_token_expires = timedelta(minutes=config.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={"sub": form_data.username}, expires_delta=access_token_expires
+def _entrar(request: Request, response: Response, usuario_id: int) -> None:
+    """Abre a sessão em cookie que o JavaScript da página não consegue ler."""
+    https = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip() == "https"
+    response.set_cookie(
+        usuarios.COOKIE, usuarios.abrir_sessao(usuario_id),
+        max_age=usuarios.DURACAO_SESSAO_S, httponly=True, samesite="lax", secure=https, path="/",
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+
+
+class Credenciais(BaseModel):
+    login: str = Field(max_length=200)
+    senha: str = Field(max_length=200)
+
+
+class PrimeiroUsuario(Credenciais):
+    codigo: str = Field(max_length=50)
+
+
+class NovaSenha(BaseModel):
+    senha: str = Field(max_length=200)
+
+
+class MinhaSenha(NovaSenha):
+    atual: str = Field(max_length=200)
+
+
+@app.get("/v1/acesso", summary="Diz se falta criar o primeiro usuário", tags=["Acesso"])
+def get_acesso() -> dict:
+    return {"primeiro_acesso": usuarios.nenhum()}
+
+
+@app.post("/v1/primeiro-usuario", summary="Cria o primeiro usuário", tags=["Acesso"])
+def primeiro_usuario(dados: PrimeiroUsuario, request: Request, response: Response) -> dict:
+    """Exige o código mostrado no terminal do servidor e só funciona enquanto não há usuários."""
+    _entrar(request, response, usuarios.criar_primeiro(dados.codigo, dados.login, dados.senha))
+    logger.info("Primeiro usuário criado.")
+    return {"ok": True}
+
+
+@app.post("/v1/login", summary="Entra no painel", tags=["Acesso"])
+def login(dados: Credenciais, request: Request, response: Response) -> dict:
+    u = usuarios.conferir(dados.login, dados.senha)
+    if not u:
+        # Sem o nome digitado: às vezes a pessoa escreve a senha no campo errado
+        logger.warning("Tentativa de login recusada.")
+        raise HTTPException(status_code=401, detail="Usuário ou PIN incorretos.")
+    _entrar(request, response, u["id"])
+    logger.info("Login: %s", u["login"])
+    return {"ok": True}
+
+
+@app.post("/v1/logout", summary="Sai do painel", tags=["Acesso"])
+def logout(request: Request, response: Response) -> dict:
+    usuarios.fechar_sessao(request.cookies.get(usuarios.COOKIE))
+    response.delete_cookie(usuarios.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/v1/eu", summary="Usuário da sessão", tags=["Acesso"])
+def get_eu(request: Request) -> dict:
+    return request.state.usuario
+
+
+@app.post("/v1/eu/senha", summary="Troca o próprio PIN", tags=["Acesso"])
+def trocar_minha_senha(dados: MinhaSenha, request: Request) -> dict:
+    eu = request.state.usuario
+    if not usuarios.conferir(eu["login"], dados.atual):
+        raise HTTPException(status_code=400, detail="O PIN atual está incorreto.")
+    usuarios.trocar_senha(eu["id"], dados.senha, manter_sessao=request.cookies.get(usuarios.COOKIE))
+    logger.info("%s trocou o próprio PIN.", eu["login"])
+    return {"ok": True}
+
+
+@app.get("/v1/usuarios", summary="Lista os usuários", tags=["Acesso"])
+def get_usuarios() -> dict:
+    return {"usuarios": usuarios.listar()}
+
+
+@app.post("/v1/usuarios", summary="Cria um usuário", tags=["Acesso"])
+def post_usuario(dados: Credenciais, request: Request) -> dict:
+    novo = usuarios.criar(dados.login, dados.senha)
+    logger.info("%s criou um usuário.", request.state.usuario["login"])
+    return {"id": novo}
+
+
+@app.post("/v1/usuarios/{usuario_id}/senha", summary="Define novo PIN para outro usuário", tags=["Acesso"])
+def post_senha_usuario(usuario_id: int, dados: NovaSenha, request: Request) -> dict:
+    if usuario_id == request.state.usuario["id"]:
+        raise HTTPException(status_code=400, detail="Para o seu próprio PIN, informe o atual.")
+    usuarios.trocar_senha(usuario_id, dados.senha)
+    logger.info("%s definiu novo PIN para outro usuário.", request.state.usuario["login"])
+    return {"ok": True}
+
+
+@app.delete("/v1/usuarios/{usuario_id}", summary="Exclui um usuário", tags=["Acesso"])
+def delete_usuario(usuario_id: int, request: Request) -> dict:
+    if usuario_id == request.state.usuario["id"]:
+        raise HTTPException(status_code=400, detail="Você não pode excluir o próprio usuário.")
+    usuarios.excluir(usuario_id)
+    logger.info("%s excluiu um usuário.", request.state.usuario["login"])
+    return {"ok": True}
 
 
 @app.get(
@@ -216,6 +280,12 @@ def get_history(
         le=10000,
         description="Máximo de pontos retornados (padrão 1440 = 1 dia a 1 min/ponto).",
     ),
+    pontos: Optional[int] = Query(
+        default=None,
+        ge=50,
+        le=5000,
+        description="Resume o período inteiro em cerca desta quantidade de leituras (ignora `limit`).",
+    ),
 ) -> dict:
     """
     Retorna a série temporal de leituras para construção de gráficos.
@@ -236,6 +306,7 @@ def get_history(
         data_inicio=start_norm,
         data_fim=end_norm,
         limite=limit,
+        pontos=pontos,
     )
 
     return {
@@ -292,6 +363,59 @@ def ping():
     return {"status": "online", "server_time": datetime.now().isoformat()}
 
 
+# ─── Usina e faturas ──────────────────────────────────────────────────────────
+
+@app.get("/v1/diario", summary="Geração por dia", tags=["Usina"])
+def get_diario(dias: int = Query(default=90, ge=1, le=800)) -> dict:
+    return {"dias": usina.diario(dias)}
+
+
+@app.get("/v1/usina", summary="Gerado x previsto e diagnóstico", tags=["Usina"])
+def get_usina() -> dict:
+    return usina.desempenho()
+
+
+@app.get(
+    "/v1/faturas",
+    summary="Faturas das casas, totais e economia",
+    tags=["Faturas"],
+)
+def get_faturas() -> dict:
+    return faturas.resumo()
+
+
+TAMANHO_MAX_PDF = 10 * 1024 * 1024
+
+
+@app.post(
+    "/v1/faturas",
+    summary="Importa uma fatura da Energisa (PDF)",
+    tags=["Faturas"],
+)
+def importar_fatura(arquivo: UploadFile = File(...)) -> dict:
+    """Lê o PDF em memória e guarda só os números; o arquivo não é armazenado."""
+    conteudo = arquivo.file.read(TAMANHO_MAX_PDF + 1)
+    if len(conteudo) > TAMANHO_MAX_PDF:
+        raise HTTPException(status_code=413, detail="PDF maior que 10 MB.")
+    try:
+        f = faturas.ler_pdf(conteudo)
+    except faturas.FaturaInvalida as e:
+        raise HTTPException(status_code=422, detail=f"Fatura não importada: {e}.")
+    nova = faturas.salvar(f)
+    return {"nova": nova, "referencia": f["referencia"], "cidade": f["cidade"]}
+
+
+@app.delete(
+    "/v1/faturas/{uc}/{referencia}",
+    summary="Remove uma fatura importada",
+    tags=["Faturas"],
+)
+def excluir_fatura(uc: str, referencia: str) -> dict:
+    if not faturas.excluir(uc, referencia):
+        raise HTTPException(status_code=404, detail="Fatura não encontrada.")
+    return {"ok": True}
+
+
 # ─── Endpoints de Configuração ───────────────────────────────────────────────
 
 # Campos expostos / editáveis via API
@@ -309,8 +433,6 @@ _CONFIG_FIELDS = (
     "TELEGRAM_ENABLED", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_COOLDOWN_S",
     # Localização
     "LATITUDE", "LONGITUDE",
-    # JWT / Segurança
-    "JWT_SECRET_KEY", "JWT_ALGORITHM", "ACCESS_TOKEN_EXPIRE_MINUTES",
     # Blocos Modbus
     "BLOCO_A_START", "BLOCO_A_COUNT",
     "BLOCO_B_START", "BLOCO_B_COUNT",
@@ -348,10 +470,6 @@ _JSON_TO_CONF: dict = {
     # Localização
     "latitude":                    "LATITUDE",
     "longitude":                   "LONGITUDE",
-    # JWT / Segurança
-    "jwt_secret_key":              "JWT_SECRET_KEY",
-    "jwt_algorithm":               "JWT_ALGORITHM",
-    "access_token_expire_minutes": "ACCESS_TOKEN_EXPIRE_MINUTES",
     # Blocos Modbus
     "bloco_a_start":     "BLOCO_A_START",
     "bloco_a_count":     "BLOCO_A_COUNT",
@@ -380,17 +498,20 @@ _JSON_TO_CONF: dict = {
 }
 _CONF_TO_JSON: dict = {v: k for k, v in _JSON_TO_CONF.items()}
 
+# Nunca voltam para o navegador nem aparecem nos logs
+_SEGREDOS = {"ws_secret_token", "telegram_bot_token"}
+
 
 def _current_config() -> dict:
     """Lê os valores atuais do módulo config e os serializa em formato JSON."""
-    return {_CONF_TO_JSON[k]: getattr(config, k) for k in _CONFIG_FIELDS}
+    atual = {_CONF_TO_JSON[k]: getattr(config, k) for k in _CONFIG_FIELDS}
+    return {k: "" if k in _SEGREDOS else v for k, v in atual.items()}
 
 
 @app.get(
     "/v1/config",
     summary="Configuração atual do sistema",
     tags=["Configuração"],
-    dependencies=[Depends(get_current_user)]
 )
 def get_config() -> dict:
     """
@@ -412,8 +533,6 @@ class ConfigPayload(BaseModel):
     ws_secret_token:   Optional[str]   = None
     api_host:          Optional[str]   = None
     api_port:          Optional[int]   = None
-    admin_user:        Optional[str]   = None
-    admin_password:    Optional[str]   = None
     # Banco de dados
     db_path:                     Optional[str]   = None
     # Sistema
@@ -426,10 +545,6 @@ class ConfigPayload(BaseModel):
     # Localização
     latitude:                    Optional[float] = None
     longitude:                   Optional[float] = None
-    # JWT / Segurança
-    jwt_secret_key:              Optional[str]   = None
-    jwt_algorithm:               Optional[str]   = None
-    access_token_expire_minutes: Optional[int]   = None
     # Blocos Modbus
     bloco_a_start:     Optional[int]   = None
     bloco_a_count:     Optional[int]   = None
@@ -461,7 +576,6 @@ class ConfigPayload(BaseModel):
     "/v1/config",
     summary="Atualiza configuração em memória e no banco",
     tags=["Configuração"],
-    dependencies=[Depends(get_current_user)]
 )
 def post_config(payload: ConfigPayload) -> dict:
     """
@@ -476,14 +590,8 @@ def post_config(payload: ConfigPayload) -> dict:
     for json_key, value in updates.items():
         conf_key = _JSON_TO_CONF.get(json_key)
         
-        # Adiciona suporte a troca de usuário/senha via API
-        if json_key == "admin_user":
-            db.salvar_config("admin_user", value)
-            changed.append(json_key)
-            continue
-        if json_key == "admin_password":
-            db.salvar_config("admin_password", value)
-            changed.append(json_key)
+        # Segredo em branco no formulário significa "manter o atual"
+        if json_key in _SEGREDOS and not value:
             continue
 
         if conf_key and hasattr(config, conf_key):
@@ -494,7 +602,7 @@ def post_config(payload: ConfigPayload) -> dict:
             try:
                 db.salvar_config(json_key, value)
                 changed.append(json_key)
-                logger.info("Config atualizado e salvo: %s = %r", conf_key, value)
+                logger.info("Config atualizado e salvo: %s", conf_key)
             except Exception as e:
                 logger.error("Erro ao persistir config %s: %s", json_key, str(e))
 
@@ -508,7 +616,6 @@ import telegram_notifier as tg
     "/v1/telegram/test",
     summary="Envia mensagem de teste via Telegram",
     tags=["Configuração"],
-    dependencies=[Depends(get_current_user)]
 )
 def telegram_test() -> dict:
     """
@@ -660,7 +767,6 @@ def get_monthly_avg() -> dict:
     "/v1/test_connection",
     summary="Testa a conexão com o inversor",
     tags=["Configuração"],
-    dependencies=[Depends(get_current_user)]
 )
 def test_connection(payload: ConfigPayload) -> dict:
     """
@@ -718,7 +824,6 @@ def test_connection(payload: ConfigPayload) -> dict:
     "/v1/test_ws",
     summary="Testa conexão com servidor WebSocket",
     tags=["Configuração"],
-    dependencies=[Depends(get_current_user)]
 )
 async def test_ws(payload: ConfigPayload) -> dict:
     """
@@ -756,7 +861,6 @@ async def test_ws(payload: ConfigPayload) -> dict:
     "/v1/alertas",
     summary="Lista alertas registrados",
     tags=["Alertas"],
-    dependencies=[Depends(get_current_user)]
 )
 def listar_alertas(
     apenas_nao_lidos: bool = Query(False, description="Retorna apenas alertas não lidos"),
@@ -779,7 +883,6 @@ def listar_alertas(
     "/v1/alertas/count",
     summary="Contagem de alertas não lidos",
     tags=["Alertas"],
-    dependencies=[Depends(get_current_user)]
 )
 def contar_alertas_nao_lidos() -> dict:
     try:
@@ -797,7 +900,6 @@ class MarcarLidoPayload(BaseModel):
     "/v1/alertas/lido",
     summary="Marca alertas como lidos",
     tags=["Alertas"],
-    dependencies=[Depends(get_current_user)]
 )
 def marcar_alertas_lidos(payload: MarcarLidoPayload) -> dict:
     try:
@@ -811,7 +913,6 @@ def marcar_alertas_lidos(payload: MarcarLidoPayload) -> dict:
     "/v1/alertas/lidos-todos",
     summary="Marca todos os alertas como lidos",
     tags=["Alertas"],
-    dependencies=[Depends(get_current_user)]
 )
 def marcar_todos_alertas_lidos() -> dict:
     try:
@@ -827,7 +928,6 @@ def marcar_todos_alertas_lidos() -> dict:
     "/v1/logs",
     summary="Lista logs unificados do sistema",
     tags=["Logs"],
-    dependencies=[Depends(get_current_user)]
 )
 def listar_logs(
     nivel: Optional[str] = Query(
@@ -879,7 +979,6 @@ def listar_logs(
     "/v1/logs/stats",
     summary="Estatísticas rápidas dos logs (últimas 24h)",
     tags=["Logs"],
-    dependencies=[Depends(get_current_user)]
 )
 def stats_logs() -> dict:
     """Retorna contagens agrupadas por nível e por source (últimas 24 horas)."""
@@ -895,7 +994,6 @@ def stats_logs() -> dict:
     "/v1/logs/purge",
     summary="Remove logs antigos",
     tags=["Logs"],
-    dependencies=[Depends(get_current_user)]
 )
 def purge_logs(
     keep_days: int = Query(default=7, ge=1, le=365, description="Manter logs dos últimos N dias"),
@@ -916,7 +1014,7 @@ def receber_log_frontend(
 ) -> dict:
     """
     Endpoint para o frontend enviar seus próprios logs (erros, eventos de UI, etc.)
-    para o banco unificado. Não requer autenticação para facilitar o envio de erros.
+    para o banco unificado.
     """
     import log_manager
     import logging as _logging

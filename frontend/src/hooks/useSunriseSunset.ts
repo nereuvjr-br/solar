@@ -92,8 +92,15 @@ export function useSunriseSunset(lat = -7.1932314, lon = -35.8829929) {
   const [nowSolar, setNowSolar]     = useState(true);
   const [progress, setProgress]     = useState(0); // 0-100% do dia solar
 
+  // Sol alto o bastante para a usina ter de estar gerando. Sem a API, vale o relógio.
+  const [solFirme, setSolFirme] = useState(false);
+
   useEffect(() => {
-    if (!data) return;
+    if (!data) {
+      const h = new Date().getHours();
+      setSolFirme(h >= 7 && h < 16);
+      return;
+    }
     const tick = () => {
       const { label, ms } = msUntilNext(data);
       setCountdown(fmtCountdown(ms));
@@ -107,11 +114,12 @@ export function useSunriseSunset(lat = -7.1932314, lon = -35.8829929) {
       const set  = data.sunset.getTime();
       const raw  = ((now - rise) / (set - rise)) * 100;
       setProgress(Math.max(0, Math.min(100, raw)));
+      setSolFirme(raw > 7 && raw < 93);
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [data]);
 
-  return { data: data ?? null, error, isLoading, solarLoading: isLoading, countdown, nextLabel, nowSolar, progress };
+  return { data: data ?? null, error, isLoading, solarLoading: isLoading, countdown, nextLabel, nowSolar, progress, solFirme };
 }

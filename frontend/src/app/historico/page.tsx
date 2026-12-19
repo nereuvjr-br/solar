@@ -42,7 +42,7 @@ export default function HistoricoPage() {
       setError(null);
       try {
         const [hist, sum] = await Promise.allSettled([
-          api.history(start, `${end} 23:59:59`, 2880),
+          api.curva(start, end),
           api.summary(start === end ? start : undefined),
         ]);
         if (hist.status === "fulfilled") setRecords(hist.value.data);

@@ -10,17 +10,16 @@ import { Card } from "@/components/ui/Card";
 import {
   Save, RotateCcw, Wifi, Database,
   Radio, Server, ShieldCheck, AlertTriangle, ChevronDown, ChevronRight,
-  MapPin, Key, Clock, Calendar, Bell, Send, Settings, Zap,
+  MapPin, Clock, Calendar, Bell, Send, Settings, Zap,
 } from "lucide-react";
 
-type TabId = "conexao" | "coleta" | "notificacoes" | "sistema" | "seguranca" | "avancado";
+type TabId = "conexao" | "coleta" | "notificacoes" | "sistema" | "avancado";
 
 const TABS: { id: TabId; label: string; icon: React.ReactNode; description: string }[] = [
   { id: "conexao",      label: "Conexão",       icon: <Radio size={14} />,      description: "Inversor e Datalogger" },
   { id: "coleta",       label: "Coleta & Nuvem", icon: <Zap size={14} />,        description: "Intervalos e WebSocket" },
   { id: "notificacoes", label: "Notificações",   icon: <Bell size={14} />,       description: "Alertas por Telegram" },
   { id: "sistema",      label: "Sistema",        icon: <Settings size={14} />,   description: "Local e banco de dados" },
-  { id: "seguranca",    label: "Segurança",      icon: <ShieldCheck size={14} />, description: "Usuário, senha e JWT" },
   { id: "avancado",     label: "Avançado",       icon: <Database size={14} />,   description: "API e Modbus" },
 ];
 
@@ -29,7 +28,7 @@ const DEFAULT_CONFIG: SystemConfig = {
   inverter_port:     8899,
   logger_sn:         2918759510,
   mb_slave_id:       1,
-  intervalo_normal:  30,
+  intervalo_normal:  2,
   intervalo_noturno: 300,
   ws_enabled:        true,
   ws_server_url:     "ws://seu-servidor.com:8765/ws/device",
@@ -49,11 +48,6 @@ const DEFAULT_CONFIG: SystemConfig = {
   latitude:          -7.1932314,
   longitude:         -35.8829929,
   // Segurança
-  admin_user:        "admin",
-  admin_password:    "",
-  jwt_secret_key:    "",
-  jwt_algorithm:     "HS256",
-  access_token_expire_minutes: 43200,
   // Blocos Modbus
   bloco_a_start:     58,
   bloco_a_count:     33,
@@ -73,12 +67,12 @@ const DEFAULT_CONFIG: SystemConfig = {
   reg_v_l1:          73,
   reg_v_l2:          0,
   reg_v_l3:          0,
-  reg_i_l1:          72,
+  reg_i_l1:          76,
   reg_i_l2:          0,
   reg_i_l3:          0,
   reg_f_grid:        79,
-  reg_p_total:       76,
-  reg_pf:            82,
+  reg_p_total:       84,
+  reg_pf:            0,
 };
 
 export default function ConfigPage() {
@@ -94,7 +88,6 @@ export default function ConfigPage() {
   const [isTestingTelegram, setIsTestingTelegram] = useState(false);
   const [telegramTestResult, setTelegramTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showToken, setShowToken] = useState(false);
-  const [showJwt, setShowJwt]     = useState(false);
   const [currentOrigin, setCurrentOrigin] = useState("");
   const [showModbus, setShowModbus] = useState(false);
 
@@ -181,7 +174,7 @@ export default function ConfigPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-white">Configuração</h1>
-          <p className="text-sm text-gray-400 mt-0.5">Parâmetros do inversor, coleta, notificações e segurança</p>
+          <p className="text-sm text-gray-400 mt-0.5">Parâmetros do inversor, coleta e notificações</p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" icon={<RotateCcw size={13} />} onClick={handleReset}>
@@ -314,11 +307,11 @@ export default function ConfigPage() {
               <Input
                 label="Intervalo diurno (segundos)"
                 type="number"
-                min={5}
+                min={2}
                 max={300}
                 value={cfg.intervalo_normal}
                 onChange={(e) => set("intervalo_normal", Number(e.target.value))}
-                hint="Recomendado: 30 s — durante produção solar"
+                hint="Mínimo: 2 s. A tela recebe cada leitura; o histórico grava a cada 10 s"
               />
               <Input
                 label="Intervalo noturno (segundos)"
@@ -360,8 +353,9 @@ export default function ConfigPage() {
                     type={showToken ? "text" : "password"}
                     value={cfg.ws_secret_token}
                     onChange={(e) => set("ws_secret_token", e.target.value)}
-                    placeholder="meu-token-secreto"
-                    hint="Deve ser idêntico ao WS_SECRET_TOKEN configurado no servidor"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    hint="Deixe em branco para manter o atual"
                   />
                   <button
                     type="button"
@@ -436,7 +430,7 @@ export default function ConfigPage() {
                     value={cfg.telegram_bot_token ?? ""}
                     onChange={(e) => set("telegram_bot_token", e.target.value)}
                     placeholder="123456789:ABC-xyzXYZ..."
-                    hint="Token gerado pelo @BotFather"
+                    hint="Token gerado pelo @BotFather. Deixe em branco para manter o atual"
                     type="password"
                   />
                   <Input
@@ -590,86 +584,6 @@ export default function ConfigPage() {
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      {/* TAB: Segurança                                                     */}
-      {/* ═══════════════════════════════════════════════════════════════════ */}
-      {activeTab === "seguranca" && (
-        <div className="space-y-5">
-          <SectionCard title="Login do Dashboard" icon={<ShieldCheck size={16} />}>
-            <p className="text-xs text-slate-500 mb-4">
-              Credenciais de acesso ao dashboard e à API REST. Ao salvar, o novo usuário e senha são
-              aplicados imediatamente no banco de dados. O usuário atual precisará fazer login novamente.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="Usuário Administrador"
-                value={cfg.admin_user || ""}
-                onChange={(e) => set("admin_user", e.target.value)}
-                placeholder="admin"
-                hint="Nome de usuário para acesso ao sistema"
-              />
-              <Input
-                label="Nova Senha"
-                type="password"
-                value={cfg.admin_password || ""}
-                onChange={(e) => set("admin_password", e.target.value)}
-                placeholder="••••••••"
-                hint="Deixe em branco para manter a senha atual"
-              />
-            </div>
-            <p className="text-[10px] text-slate-600 mt-3 italic">
-              * Use uma senha forte — o dashboard pode estar acessível na rede local.
-            </p>
-          </SectionCard>
-
-          <SectionCard title="Token JWT" icon={<Key size={16} />}>
-            <p className="text-xs text-slate-500 mb-4">
-              O sistema usa <strong className="text-slate-300">JSON Web Tokens (JWT)</strong> para autenticar
-              as sessões do dashboard e chamadas à API. A chave secreta assina os tokens —
-              troque-a em ambientes de produção ou se suspeitar de comprometimento.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2 relative">
-                <Input
-                  label="Chave Secreta JWT"
-                  type={showJwt ? "text" : "password"}
-                  value={cfg.jwt_secret_key || ""}
-                  onChange={(e) => set("jwt_secret_key", e.target.value)}
-                  placeholder="sua-chave-secreta-super-protegida"
-                  hint="Mínimo 32 caracteres — troque em produção!"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowJwt((v) => !v)}
-                  className="absolute right-3 top-[30px] text-xs text-gray-500 hover:text-gray-300"
-                >
-                  {showJwt ? "ocultar" : "mostrar"}
-                </button>
-              </div>
-              <Input
-                label="Algoritmo de assinatura"
-                value={cfg.jwt_algorithm || "HS256"}
-                onChange={(e) => set("jwt_algorithm", e.target.value)}
-                hint="Padrão: HS256 (HMAC-SHA256)"
-              />
-              <div>
-                <Input
-                  label="Expiração do Token (minutos)"
-                  type="number"
-                  min={60}
-                  value={cfg.access_token_expire_minutes ?? 43200}
-                  onChange={(e) => set("access_token_expire_minutes", Number(e.target.value))}
-                  hint="43200 = 30 dias"
-                />
-                <p className="text-[10px] text-slate-600 mt-1">
-                  ≈ {((cfg.access_token_expire_minutes ?? 43200) / 1440).toFixed(1)} dias de sessão
-                </p>
-              </div>
-            </div>
-          </SectionCard>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* TAB: Avançado                                                      */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {activeTab === "avancado" && (
@@ -817,7 +731,7 @@ export default function ConfigPage() {
                     <Input label="REG_V_L3" type="number" value={cfg.reg_v_l3 ?? 0}
                       onChange={(e) => set("reg_v_l3", Number(e.target.value))} hint="0 = não usado" />
                     <div className="hidden sm:block" />
-                    <Input label="REG_I_L1" type="number" value={cfg.reg_i_l1 ?? 72}
+                    <Input label="REG_I_L1" type="number" value={cfg.reg_i_l1 ?? 76}
                       onChange={(e) => set("reg_i_l1", Number(e.target.value))} />
                     <Input label="REG_I_L2" type="number" value={cfg.reg_i_l2 ?? 0}
                       onChange={(e) => set("reg_i_l2", Number(e.target.value))} hint="0 = não usado" />
@@ -826,9 +740,9 @@ export default function ConfigPage() {
                     <div className="hidden sm:block" />
                     <Input label="REG_F_GRID" type="number" value={cfg.reg_f_grid ?? 79}
                       onChange={(e) => set("reg_f_grid", Number(e.target.value))} />
-                    <Input label="REG_P_TOTAL" type="number" value={cfg.reg_p_total ?? 76}
+                    <Input label="REG_P_TOTAL" type="number" value={cfg.reg_p_total ?? 84}
                       onChange={(e) => set("reg_p_total", Number(e.target.value))} />
-                    <Input label="REG_PF" type="number" value={cfg.reg_pf ?? 82}
+                    <Input label="REG_PF" type="number" value={cfg.reg_pf ?? 0}
                       onChange={(e) => set("reg_pf", Number(e.target.value))} />
                   </div>
                 </div>
