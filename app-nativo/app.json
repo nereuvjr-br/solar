@@ -2,12 +2,12 @@
   "expo": {
     "name": "Deye Bridge",
     "slug": "app-solar",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "android": {
       "package": "br.com.deyebridge.painel",
-      "versionCode": 10,
+      "versionCode": 11,
       "permissions": ["POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"],
       "blockedPermissions": ["READ_CONTACTS", "RECORD_AUDIO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW"],
       "adaptiveIcon": {

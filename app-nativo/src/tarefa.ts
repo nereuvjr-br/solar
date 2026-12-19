@@ -9,6 +9,7 @@ import * as TaskManager from "expo-task-manager";
 
 import { api, cookieSalvo, escolherEndereco } from "./api";
 import { notificar } from "./notificar";
+import { SOL_ATE, SOL_DAS } from "./config";
 import type { AvisoServidor } from "./tipos";
 
 const NOME = "avisos-em-segundo-plano";
@@ -26,7 +27,12 @@ export async function verificarAvisos(): Promise<number> {
     await SecureStore.setItemAsync(ULTIMO, String(maior));
     return 0;
   }
-  const novos: AvisoServidor[] = r.alertas.filter((a) => a.id > Number(visto)).sort((a, b) => a.id - b.id);
+  // À noite o inversor dorme e "sem comunicação" é normal: não vira notificação (continua na lista de Avisos).
+  const hora = new Date().getHours() + new Date().getMinutes() / 60;
+  const noite = hora < SOL_DAS || hora >= SOL_ATE;
+  const novos: AvisoServidor[] = r.alertas
+    .filter((a) => a.id > Number(visto) && !(noite && a.alert_id === "offline"))
+    .sort((a, b) => a.id - b.id);
   if (maior > Number(visto)) await SecureStore.setItemAsync(ULTIMO, String(maior));
   if (novos.length <= 3) {
     for (const a of novos) await notificar(`${GRAVIDADE[a.severity]}: ${a.title}`, a.message);
