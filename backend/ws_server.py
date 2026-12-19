@@ -3,7 +3,7 @@ ws_server.py — Servidor WebSocket na nuvem (Deye Bridge Cloud).
 
 Responsabilidades:
   1. Receber os dados de telemetria enviados pelo RPi (ws_client.py).
-  2. Autenticar a conexão por token.
+  2. Autenticar o coletor por token e os dashboards pela sessão do painel.
   3. Distribuir cada mensagem recebida para todos os clientes dashboard
      conectados (ex: browser com Next.js via hook useWebSocket).
   4. Responder com ACK para o RPi confirmar a entrega.
@@ -25,21 +25,28 @@ Execução:
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
+from http.cookies import CookieError, SimpleCookie
 from typing import Set
 
 import websockets  # type: ignore
 from websockets.server import WebSocketServerProtocol
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
+import db
 import log_manager
+import usuarios
 
 # ─── Configuração ─────────────────────────────────────────────────────────────
 WS_HOST         = os.getenv("WS_HOST", "0.0.0.0")
 WS_PORT         = int(os.getenv("WS_PORT", "8765"))
 # Token deve ser o mesmo definido em config.py no RPi
 EXPECTED_TOKEN  = os.getenv("WS_SECRET_TOKEN", "meu-token-secreto")
+
+# De quanto em quanto tempo confere se a sessão dos dashboards ainda vale
+INTERVALO_SESSAO_S = int(os.getenv("INTERVALO_SESSAO_S", "30"))
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log_manager.init_logging()
@@ -73,10 +80,10 @@ async def handle_device(ws: WebSocketServerProtocol) -> None:
                 continue
 
             # ── Autenticação por token ────────────────────────────────────────
-            if msg.get("token") != EXPECTED_TOKEN:
-                logger.warning("[device] Token inválido de %s — ignorando.", remote)
-                await ws.send(json.dumps({"type": "error", "detail": "unauthorized"}))
-                continue
+            if not hmac.compare_digest(str(msg.get("token", "")).encode(), EXPECTED_TOKEN.encode()):
+                logger.warning("[device] Token inválido de %s — encerrando.", remote)
+                await ws.close(code=4401, reason="unauthorized")
+                return
 
             msg_type = msg.get("type")
 
@@ -111,6 +118,32 @@ async def handle_device(ws: WebSocketServerProtocol) -> None:
         logger.error("[device] Erro: %s", exc, exc_info=True)
 
 
+def _codigo_sessao(ws: WebSocketServerProtocol) -> str | None:
+    try:
+        cookie = SimpleCookie(ws.request.headers.get("Cookie", "")).get(usuarios.COOKIE)
+    except (CookieError, LookupError):
+        return None
+    return cookie.value if cookie else None
+
+
+async def _sessao_valida(codigo: str | None) -> bool:
+    return bool(await asyncio.to_thread(usuarios.da_sessao, codigo))
+
+
+async def _vigiar_sessao(ws: WebSocketServerProtocol, codigo: str | None) -> None:
+    """Derruba a conexão quando a pessoa sai, é excluída ou troca de senha."""
+    while True:
+        await asyncio.sleep(INTERVALO_SESSAO_S)
+        try:
+            valida = await _sessao_valida(codigo)
+        except Exception as exc:  # banco ocupado: tenta de novo na próxima volta
+            logger.warning("[dashboard] Não foi possível conferir a sessão: %s", exc)
+            continue
+        if not valida:
+            await ws.close(code=4401, reason="unauthorized")
+            return
+
+
 # ─── Handler: dashboard (browser / Next.js) ──────────────────────────────────
 
 async def handle_dashboard(ws: WebSocketServerProtocol) -> None:
@@ -119,6 +152,12 @@ async def handle_dashboard(ws: WebSocketServerProtocol) -> None:
     Ao conectar, envia o último dado recebido imediatamente (estado inicial).
     """
     remote = ws.remote_address
+    codigo = _codigo_sessao(ws)
+    if not await _sessao_valida(codigo):
+        await ws.close(code=4401, reason="unauthorized")
+        return
+
+    vigia = asyncio.create_task(_vigiar_sessao(ws, codigo))
     _dashboards.add(ws)
     logger.info("[dashboard] Conectado: %s — total: %d", remote, len(_dashboards))
 
@@ -137,6 +176,7 @@ async def handle_dashboard(ws: WebSocketServerProtocol) -> None:
     except (ConnectionClosedError, ConnectionClosedOK):
         pass
     finally:
+        vigia.cancel()
         _dashboards.discard(ws)
         logger.info("[dashboard] Desconectado: %s — total: %d", remote, len(_dashboards))
 
@@ -183,6 +223,8 @@ async def router(ws: WebSocketServerProtocol) -> None:
 # ─── Entrypoint ───────────────────────────────────────────────────────────────
 
 async def main() -> None:
+    db.init_db()
+    usuarios.init_schema()
     logger.info("Servidor WS iniciando em ws://%s:%d", WS_HOST, WS_PORT)
     logger.info("  /ws/device    → RPi (produtor)")
     logger.info("  /ws/dashboard → Dashboards (consumidores)")

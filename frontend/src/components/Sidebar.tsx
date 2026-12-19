@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
 import useSWR from "swr";
 import clsx from "clsx";
@@ -21,8 +21,10 @@ import {
   Gauge,
   PanelsTopLeft,
   Menu,
+  Users,
   X,
 } from "lucide-react";
+import { useEu } from "@/components/Acesso";
 import { useLeitura } from "@/hooks/useLeitura";
 import { num } from "@/lib/format";
 import { useAlerts } from "@/hooks/useAlerts";
@@ -37,13 +39,14 @@ const NAV = [
   { href: "/alertas",   label: "Alertas",     icon: Bell },
   { href: "/historico", label: "Histórico",   icon: BarChart2 },
   { href: "/logs",      label: "Logs",        icon: Terminal },
+  { href: "/usuarios",  label: "Usuários",    icon: Users },
   { href: "/config",    label: "Configuração", icon: Settings },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
   const [aberto, setAberto] = useState(false);
-  const router = useRouter();
+  const { data: eu } = useEu();
   const { d: data, isLoading } = useLeitura();
   const { solFirme } = useSunriseSunset();
   const alerts = useAlerts(data, solFirme);
@@ -58,13 +61,15 @@ export function Sidebar() {
   );
   const dbUnreadCount = alertsCountData?.count ?? 0;
 
-  const handleLogout = () => {
-    api.logout();
-    router.push("/login");
+  // Recarrega a página para não sobrar nenhum dado da sessão na memória
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+      window.location.replace("/login");
+    } catch {
+      alert("Não foi possível sair. Confira a conexão e tente de novo.");
+    }
   };
-
-  // Se estiver na tela de login, não mostra a sidebar
-  if (pathname === "/login") return null;
 
   return (
     <>
@@ -164,6 +169,7 @@ export function Sidebar() {
 
       {/* Logout / User Area */}
       <div className="p-4 mt-auto border-t border-gray-800">
+        {eu && <p className="px-4 pb-1 text-xs text-gray-400 truncate" title={eu.login}>{eu.login}</p>}
         <button
           onClick={handleLogout}
           className="w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-sm font-medium text-red-500 hover:bg-red-500/10 active:scale-95 border border-transparent hover:border-red-500/20"

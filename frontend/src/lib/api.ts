@@ -5,7 +5,7 @@ import type {
   HistoryResponse,
   SummaryResponse,
   SystemConfig,
-  LoginResponse,
+  Usuario,
   AlertsResponse,
   LogsResponse,
   LogsStatsResponse,
@@ -17,76 +17,33 @@ import type {
 
 const BASE = "/api/solar";
 
-// Token storage helper
-const getToken = () => typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
-const setToken = (token: string | null) => {
-  if (token) localStorage.setItem("auth_token", token);
-  else localStorage.removeItem("auth_token");
-};
-
-async function get<T>(path: string): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
-    cache: "no-store",
-    headers: {
-      ...(token ? { "Authorization": `Bearer ${token}` } : {}),
-    },
-  });
-  
-  if (res.status === 401 && !path.includes("/login")) {
-    setToken(null);
-    // Evita loop de recarga quando a própria tela de login recebe 401
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
-  }
-
-  if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
-  return res.json() as Promise<T>;
+/** A sessão fica num cookie que o navegador envia sozinho; o JavaScript não tem acesso a ele. */
+async function pedir<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { cache: "no-store", ...init });
+  const corpo = await res.json().catch(() => null);
+  if (res.ok) return corpo as T;
+  if (res.status === 401 && window.location.pathname !== "/login") window.location.replace("/login");
+  throw new Error(typeof corpo?.detail === "string" ? corpo.detail : `Erro ${res.status} ao falar com o servidor.`);
 }
 
-async function post<T>(path: string, body: any): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { "Authorization": `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (res.status === 401 && !path.includes("/login")) {
-    setToken(null);
-    // Evita loop de recarga quando a própria tela de login recebe 401
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
-  }
-
-  if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
-  return res.json() as Promise<T>;
-}
+const get = <T>(path: string) => pedir<T>(path);
+const del = <T>(path: string) => pedir<T>(path, { method: "DELETE" });
+const post = <T>(path: string, body: unknown) =>
+  pedir<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const api = {
-  login: (username: string, password: string): Promise<LoginResponse> => {
-    const formData = new URLSearchParams();
-    formData.append("username", username);
-    formData.append("password", password);
+  // Acesso
+  acesso:          () => get<{ primeiro_acesso: boolean }>("/acesso"),
+  primeiroUsuario: (codigo: string, login: string, senha: string) => post("/primeiro-usuario", { codigo, login, senha }),
+  login:           (login: string, senha: string) => post("/login", { login, senha }),
+  logout:          () => post("/logout", {}),
+  eu:              () => get<{ id: number; login: string }>("/eu"),
+  trocarMinhaSenha: (atual: string, senha: string) => post("/eu/senha", { atual, senha }),
+  usuarios:        () => get<{ usuarios: Usuario[] }>("/usuarios"),
+  criarUsuario:    (login: string, senha: string) => post("/usuarios", { login, senha }),
+  definirSenha:    (id: number, senha: string) => post(`/usuarios/${id}/senha`, { senha }),
+  excluirUsuario:  (id: number) => del(`/usuarios/${id}`),
 
-    return fetch(`${BASE}/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: formData,
-    }).then(async (r) => {
-      if (!r.ok) {
-        if (r.status === 401) throw new Error("Usuário ou senha inválidos.");
-        throw new Error("Erro ao realizar login.");
-      }
-      const data = await r.json();
-      setToken(data.access_token);
-      return data;
-    });
-  },
-  logout: () => setToken(null),
-  isAuthenticated: () => !!getToken(),
-  
   current:  ()                                      => get<TelemetryRecord>("/current"),
   summary:  (day?: string)                          => get<SummaryResponse>(`/summary${day ? `?day=${day}` : ""}`),
   history:  (start?: string, end?: string, limit = 2880) =>
@@ -112,17 +69,10 @@ export const api = {
   diario:  (dias = 90) => get<{ dias: DiaGeracao[] }>(`/diario?dias=${dias}`),
   usina:   ()          => get<Usina>("/usina"),
   faturas: ()          => get<FaturasResumo>("/faturas"),
-  importarFatura: async (arquivo: File): Promise<{ nova: boolean; referencia: string; cidade: string }> => {
-    const corpo = new FormData();
-    corpo.append("arquivo", arquivo);
-    const r = await fetch(`${BASE}/faturas`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken() ?? ""}` },
-      body: corpo,
-    });
-    const json = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(typeof json?.detail === "string" ? json.detail : `Erro ${r.status} ao importar.`);
-    return json;
+  importarFatura: (arquivo: File) => {
+    const body = new FormData();
+    body.append("arquivo", arquivo);
+    return pedir<{ nova: boolean; referencia: string; cidade: string }>("/faturas", { method: "POST", body });
   },
 
   // Alertas
@@ -158,11 +108,7 @@ export const api = {
     return get<LogsResponse>(`/logs${qs ? `?${qs}` : ""}`);
   },
   logsStats: () => get<LogsStatsResponse>("/logs/stats"),
-  logsPurge: (keep_days = 7) =>
-    fetch(`${BASE}/logs/purge?keep_days=${keep_days}`, {
-      method: "DELETE",
-      headers: { ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}) },
-    }).then((r) => r.json()) as Promise<{ deleted: number; kept_days: number }>,
+  logsPurge: (keep_days = 7) => del<{ deleted: number; kept_days: number }>(`/logs/purge?keep_days=${keep_days}`),
   logFrontend: (level: LogLevel, source: string, message: string) =>
     post<{ ok: boolean }>("/logs/frontend", { level, source, message }),
 };

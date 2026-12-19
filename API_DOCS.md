@@ -10,39 +10,30 @@ A API REST do Deye Bridge foi desenvolvida utilizando **FastAPI** e fornece aces
 
 ## Autenticação e Segurança
 
-A API utiliza **OAuth2 com Password Bearer** e tokens **JWT (JSON Web Tokens)**.
-Com exceção da rota de login e do ping, **todas as rotas exigem autenticação**.
+Todas as rotas exigem login, menos `GET /v1/acesso`, `POST /v1/primeiro-usuario`, `POST /v1/login` e `POST /v1/logout`.
+O login abre uma sessão de 30 dias em um cookie `HttpOnly` chamado `sessao`, que deve ir em cada requisição.
+Todos os usuários têm o mesmo acesso. O tempo real (`/ws/dashboard`) usa a mesma sessão.
 
-Para acessar as rotas protegidas, você deve enviar o token JWT no cabeçalho da requisição:
-`Authorization: Bearer <seu_token_jwt>`
+No Docker, as portas 8000 e 8765 só respondem no próprio servidor. De fora, use a porta 3000: `/api/solar/*` leva a `/v1/*`.
 
 ---
 
-## 1. Autenticação
+## 1. Acesso
 
-### `POST /v1/login`
-Realiza o login no sistema e retorna o token de acesso JWT.
+| Rota | Corpo (JSON) | O que faz |
+|---|---|---|
+| `GET /v1/acesso` | | Diz se falta criar o primeiro usuário |
+| `POST /v1/primeiro-usuario` | `codigo`, `login`, `senha` | Cria o primeiro usuário, com o código mostrado no terminal da API |
+| `POST /v1/login` | `login`, `senha` | Entra. `senha` é o PIN de 6 números. Após 5 erros em 15 minutos, responde 429 |
+| `POST /v1/logout` | | Encerra a sessão |
+| `GET /v1/eu` | | Usuário da sessão |
+| `POST /v1/eu/senha` | `atual`, `senha` | Troca o próprio PIN e encerra as outras sessões |
+| `GET /v1/usuarios` | | Lista os usuários |
+| `POST /v1/usuarios` | `login`, `senha` | Cria um usuário |
+| `POST /v1/usuarios/{id}/senha` | `senha` | Define novo PIN para outro usuário |
+| `DELETE /v1/usuarios/{id}` | | Exclui um usuário e encerra o acesso dele |
 
-- **Tags:** Segurança
-- **Content-Type:** `application/x-www-form-urlencoded`
-- **Corpo da Requisição (Form Data):**
-  - `username` (string, obrigatório): Nome de usuário (padrão: `admin`).
-  - `password` (string, obrigatório): Senha do usuário (padrão: `admin`).
-
-**Resposta de Sucesso (200 OK):**
-```json
-{
-  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "token_type": "bearer"
-}
-```
-
-**Resposta de Erro (401 Unauthorized):**
-```json
-{
-  "detail": "Usuário ou senha incorretos"
-}
-```
+Exemplo: `curl -c cookies -H 'Content-Type: application/json' -d '{"login":"...","senha":"..."}' http://localhost:8000/v1/login` e depois `curl -b cookies http://localhost:8000/v1/current`.
 
 ---
 
@@ -52,7 +43,7 @@ Realiza o login no sistema e retorna o token de acesso JWT.
 Retorna o registro de telemetria mais recente armazenado no banco de dados.
 
 - **Tags:** Telemetria
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 
 **Resposta de Sucesso (200 OK):**
 ```json
@@ -91,7 +82,7 @@ Retorna o registro de telemetria mais recente armazenado no banco de dados.
 Retorna a série temporal de registros para construção de gráficos, permitindo filtragem por período.
 
 - **Tags:** Telemetria
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 - **Parâmetros de Query:**
   - `start` (string, opcional): Início do período (ISO 8601: `YYYY-MM-DD` ou `YYYY-MM-DDTHH:MM:SS`). Ex: `2026-02-23`.
   - `end` (string, opcional): Fim do período (ISO 8601: `YYYY-MM-DD` ou `YYYY-MM-DDTHH:MM:SS`). Ex: `2026-02-23T23:59:59`.
@@ -123,7 +114,7 @@ Retorna a série temporal de registros para construção de gráficos, permitind
 Retorna os totais e picos de geração de um dia específico. Útil para widgets de resumo.
 
 - **Tags:** Telemetria
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 - **Parâmetros de Query:**
   - `day` (string, opcional): Dia no formato `YYYY-MM-DD`. Se omitido, retorna o resumo do dia atual (hoje).
 
@@ -148,7 +139,7 @@ Retorna os totais e picos de geração de um dia específico. Útil para widgets
 Retorna as configurações atuais do sistema carregadas em memória.
 
 - **Tags:** Configuração
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 
 **Resposta de Sucesso (200 OK):**
 ```json
@@ -172,7 +163,7 @@ Retorna as configurações atuais do sistema carregadas em memória.
 Atualiza as configurações do sistema em memória (hot-reload) e persiste as alterações no banco de dados SQLite.
 
 - **Tags:** Configuração
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 - **Content-Type:** `application/json`
 - **Corpo da Requisição (JSON):**
   *Todos os campos são opcionais. Envie apenas os que deseja alterar.*
@@ -180,8 +171,7 @@ Atualiza as configurações do sistema em memória (hot-reload) e persiste as al
   {
     "inverter_ip": "192.168.1.105",
     "intervalo_normal": 15,
-    "admin_user": "novo_admin",
-    "admin_password": "nova_senha_segura"
+    "inverter_ip": "192.168.1.100"
   }
   ```
 
@@ -203,7 +193,7 @@ Atualiza as configurações do sistema em memória (hot-reload) e persiste as al
 Testa a conexão Modbus TCP com o inversor utilizando os parâmetros fornecidos. Tenta ler o registrador de status (Reg 59) para validar a comunicação.
 
 - **Tags:** Configuração
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 - **Corpo da Requisição (JSON):**
   *Opcional. Se omitido, usa as configurações atuais.*
   ```json
@@ -236,7 +226,7 @@ Testa a conexão Modbus TCP com o inversor utilizando os parâmetros fornecidos.
 Testa a conexão com o servidor WebSocket configurado.
 
 - **Tags:** Configuração
-- **Autenticação:** Requerida (Bearer Token)
+- **Autenticação:** Requerida (sessão)
 - **Corpo da Requisição (JSON):**
   *Opcional. Se omitido, usa as configurações atuais.*
   ```json

@@ -105,10 +105,3 @@ TELEGRAM_COOLDOWN_S = _int ("TELEGRAM_COOLDOWN_S",  1800)
 # ─── Localização ─────────────────────────────────────────────────────────────
 LATITUDE  = _float("LATITUDE",  -7.1932314)
 LONGITUDE = _float("LONGITUDE", -35.8829929)
-
-# ─── Segurança ────────────────────────────────────────────────────────────────
-ADMIN_USER      = _str("ADMIN_USER",     "admin")
-ADMIN_PASSWORD  = _str("ADMIN_PASSWORD", "admin123")
-JWT_SECRET_KEY  = _str("JWT_SECRET_KEY", "sua-chave-secreta-super-protegida-123")
-JWT_ALGORITHM   = _str("JWT_ALGORITHM",  "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = _int("ACCESS_TOKEN_EXPIRE_MINUTES", 43200)

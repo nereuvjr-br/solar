@@ -7,7 +7,7 @@ LABEL description="Deye Bridge — Backend (API + Collector + WS Server)"
 # Variáveis de build
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Dependências do sistema (necessárias para passlib/bcrypt)
+# Dependências do sistema
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libffi-dev \
@@ -22,7 +22,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copia o código de produção
 COPY api.py collector.py ws_server.py ws_client.py \
      db.py config.py log_manager.py telegram_notifier.py \
-     faturas.py usina.py ./
+     faturas.py usina.py usuarios.py ./
 
 # Copia scripts utilitários (usados no entrypoint de init)
 COPY scripts/ ./scripts/

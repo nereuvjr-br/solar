@@ -78,11 +78,6 @@ export interface SystemConfig {
   latitude?:        number;
   longitude?:       number;
   // Segurança / Acesso
-  admin_user?:                  string;
-  admin_password?:              string;
-  jwt_secret_key?:              string;
-  jwt_algorithm?:               string;
-  access_token_expire_minutes?: number;
   // Blocos Modbus
   bloco_a_start?:   number;
   bloco_a_count?:   number;
@@ -112,9 +107,11 @@ export interface SystemConfig {
   reg_pf?:          number;
 }
 
-export interface LoginResponse {
-  access_token: string;
-  token_type: string;
+export interface Usuario {
+  id: number;
+  login: string;
+  criado_em: string;
+  ultimo_acesso: string | null;
 }
 
 export interface MonthlyAvgResponse {
