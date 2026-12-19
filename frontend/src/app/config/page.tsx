@@ -73,12 +73,12 @@ const DEFAULT_CONFIG: SystemConfig = {
   reg_v_l1:          73,
   reg_v_l2:          0,
   reg_v_l3:          0,
-  reg_i_l1:          72,
+  reg_i_l1:          76,
   reg_i_l2:          0,
   reg_i_l3:          0,
   reg_f_grid:        79,
-  reg_p_total:       76,
-  reg_pf:            82,
+  reg_p_total:       84,
+  reg_pf:            0,
 };
 
 export default function ConfigPage() {
@@ -817,7 +817,7 @@ export default function ConfigPage() {
                     <Input label="REG_V_L3" type="number" value={cfg.reg_v_l3 ?? 0}
                       onChange={(e) => set("reg_v_l3", Number(e.target.value))} hint="0 = não usado" />
                     <div className="hidden sm:block" />
-                    <Input label="REG_I_L1" type="number" value={cfg.reg_i_l1 ?? 72}
+                    <Input label="REG_I_L1" type="number" value={cfg.reg_i_l1 ?? 76}
                       onChange={(e) => set("reg_i_l1", Number(e.target.value))} />
                     <Input label="REG_I_L2" type="number" value={cfg.reg_i_l2 ?? 0}
                       onChange={(e) => set("reg_i_l2", Number(e.target.value))} hint="0 = não usado" />
@@ -826,9 +826,9 @@ export default function ConfigPage() {
                     <div className="hidden sm:block" />
                     <Input label="REG_F_GRID" type="number" value={cfg.reg_f_grid ?? 79}
                       onChange={(e) => set("reg_f_grid", Number(e.target.value))} />
-                    <Input label="REG_P_TOTAL" type="number" value={cfg.reg_p_total ?? 76}
+                    <Input label="REG_P_TOTAL" type="number" value={cfg.reg_p_total ?? 84}
                       onChange={(e) => set("reg_p_total", Number(e.target.value))} />
-                    <Input label="REG_PF" type="number" value={cfg.reg_pf ?? 82}
+                    <Input label="REG_PF" type="number" value={cfg.reg_pf ?? 0}
                       onChange={(e) => set("reg_pf", Number(e.target.value))} />
                   </div>
                 </div>

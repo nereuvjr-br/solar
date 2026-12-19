@@ -52,12 +52,15 @@ REG_I_PV2     = _int("REG_I_PV2",   112)
 REG_V_L1      = _int("REG_V_L1",    73)
 REG_V_L2      = _int("REG_V_L2",    0)
 REG_V_L3      = _int("REG_V_L3",    0)
-REG_I_L1      = _int("REG_I_L1",    72)
+REG_I_L1      = _int("REG_I_L1",    76)
 REG_I_L2      = _int("REG_I_L2",    0)
 REG_I_L3      = _int("REG_I_L3",    0)
 REG_F_GRID    = _int("REG_F_GRID",  79)
-REG_P_TOTAL   = _int("REG_P_TOTAL", 76)
-REG_PF        = _int("REG_PF",      82)
+# Potência de saída: 32 bits (84 = parte baixa, 85 = alta), em 0,1 W.
+# Conferido com o visor do inversor e com V×I em 12 amostras (19/12/2026).
+REG_P_TOTAL   = _int("REG_P_TOTAL", 84)
+# 0 = sem registrador de FP neste modelo; o coletor calcula P / (V×I).
+REG_PF        = _int("REG_PF",      0)
 
 # ─── Coleta ───────────────────────────────────────────────────────────────────
 INTERVALO_NORMAL_S  = _int("INTERVALO_NORMAL_S",  30)
@@ -82,6 +85,13 @@ WS_ENABLED      = _bool("WS_ENABLED",      True)
 
 # ─── Sistema ──────────────────────────────────────────────────────────────────
 SYSTEM_START_DATE = _str("SYSTEM_START_DATE", "2025-07-17")
+
+# ─── Projeto da usina ─────────────────────────────────────────────────────────
+USINA_PLACAS       = _int  ("USINA_PLACAS",       17)
+USINA_PLACA_WP     = _int  ("USINA_PLACA_WP",     605)
+USINA_KWH_DIA      = _float("USINA_KWH_DIA",      44.57)   # geração prevista
+USINA_INVERSOR_W   = _int  ("USINA_INVERSOR_W",   10000)
+USINA_I_MAX_MPPT_A = _float("USINA_I_MAX_MPPT_A", 26.0)    # por entrada
 
 # ─── Telegram Notificações ────────────────────────────────────────────────────
 TELEGRAM_ENABLED    = _bool("TELEGRAM_ENABLED",    True)

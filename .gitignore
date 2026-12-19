@@ -41,6 +41,10 @@ solar.db-shm
 # Logs locais
 *.log
 logs/
+!frontend/src/app/logs/
+
+# Faturas contêm dados pessoais: nunca versionar
+*.pdf
 
 # ---------------------------
 # Node.js / Next.js (frontend/)

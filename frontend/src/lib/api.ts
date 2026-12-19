@@ -10,6 +10,9 @@ import type {
   LogsResponse,
   LogsStatsResponse,
   LogLevel,
+  DiaGeracao,
+  Usina,
+  FaturasResumo,
 } from "@/types/telemetry";
 
 const BASE = "/api/solar";
@@ -32,7 +35,8 @@ async function get<T>(path: string): Promise<T> {
   
   if (res.status === 401 && !path.includes("/login")) {
     setToken(null);
-    if (typeof window !== "undefined") window.location.href = "/login";
+    // Evita loop de recarga quando a própria tela de login recebe 401
+    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
   }
 
   if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
@@ -52,7 +56,8 @@ async function post<T>(path: string, body: any): Promise<T> {
 
   if (res.status === 401 && !path.includes("/login")) {
     setToken(null);
-    if (typeof window !== "undefined") window.location.href = "/login";
+    // Evita loop de recarga quando a própria tela de login recebe 401
+    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
   }
 
   if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
@@ -99,6 +104,23 @@ export const api = {
   ping: () => get<{ status: string; server_time: string }>("/ping"),
   monthlyAvg: () => get<import("@/types/telemetry").MonthlyAvgResponse>("/monthly_avg"),
   telegramTest: (): Promise<{ ok: boolean; message: string }> => post("/telegram/test", {}),
+
+  // Usina e faturas
+  diario:  (dias = 90) => get<{ dias: DiaGeracao[] }>(`/diario?dias=${dias}`),
+  usina:   ()          => get<Usina>("/usina"),
+  faturas: ()          => get<FaturasResumo>("/faturas"),
+  importarFatura: async (arquivo: File): Promise<{ nova: boolean; referencia: string; cidade: string }> => {
+    const corpo = new FormData();
+    corpo.append("arquivo", arquivo);
+    const r = await fetch(`${BASE}/faturas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken() ?? ""}` },
+      body: corpo,
+    });
+    const json = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(typeof json?.detail === "string" ? json.detail : `Erro ${r.status} ao importar.`);
+    return json;
+  },
 
   // Alertas
   alerts: (params?: { apenas_nao_lidos?: boolean; apenas_ativos?: boolean; limite?: number }) => {

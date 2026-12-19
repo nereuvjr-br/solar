@@ -1,0 +1,2 @@
+# Scripts que rodam em container Linux precisam de LF mesmo em checkout no Windows
+*.sh text eol=lf

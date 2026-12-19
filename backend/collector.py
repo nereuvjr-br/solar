@@ -242,32 +242,19 @@ def _ler_telemetria(modbus: PySolarmanV5) -> dict:
     i_l3 = _f(get_reg(config.REG_I_L3), 10.0)
 
     f_grid = _f(get_reg(config.REG_F_GRID), 100.0)
-    p_ativa_total = get_reg(config.REG_P_TOTAL)
-    pf_raw = get_reg(config.REG_PF)
+    p_low, p_high = get_reg(config.REG_P_TOTAL), get_reg(config.REG_P_TOTAL + 1)
+    p_ativa_total = int(round(((p_high << 16) | p_low) / 10.0))
+    i_l1 = i_l1_raw
 
-    # Fator de potência: Deye SUN-10K usa escala ×1000 (ex: 1000 = 1.00).
-    # Se o registrador retornar valor fora do range esperado (>1000 ou zero),
-    # calculamos o FP a partir de P e S (tensão × corrente estimada).
+    # Fator de potência: do registrador, se configurado; senão, P / (V×I).
+    pf_raw = get_reg(config.REG_PF)
+    s_aparente = v_l1 * i_l1
     if 0 < pf_raw <= 1000:
         fator_potencia = round(pf_raw / 1000.0, 4)
+    elif s_aparente > 0:
+        fator_potencia = min(round(p_ativa_total / s_aparente, 4), 1.0)
     else:
-        fator_potencia = None  # será resolvido abaixo junto com i_l1
-
-    # Corrente AC L1: o registrador 72 retorna 0 em alguns firmwares do
-    # SUN-10K-G02. Nesse caso derivamos: I = P / V (lei de Ohm para CA mono).
-    if i_l1_raw > 0:
-        i_l1 = i_l1_raw
-    elif v_l1 > 10 and p_ativa_total > 0:
-        # Estimativa: assume FP=1 na ausência de leitura direta — suficiente
-        # para exibição; não afeta cálculo de energia.
-        i_l1 = round(p_ativa_total / v_l1, 2)
-    else:
-        i_l1 = 0.0
-
-    # Se FP ainda não foi calculado, derivar de P e S aparente
-    if fator_potencia is None:
-        s_aparente = v_l1 * i_l1
-        fator_potencia = round(p_ativa_total / s_aparente, 4) if s_aparente > 0 else 0.0
+        fator_potencia = 0.0
 
     return {
         "v_pv1": v_pv1, "i_pv1": i_pv1, "p_pv1": p_pv1,

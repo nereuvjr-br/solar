@@ -1,5 +1,6 @@
 // src/hooks/useAlerts.ts — Sistema centralizado de alertas
 import { useMemo } from "react";
+import { num } from "@/lib/format";
 import type { TelemetryRecord } from "@/types/telemetry";
 
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -9,6 +10,9 @@ export interface Alert {
   severity: AlertSeverity;
   title:    string;
   message:  string;
+  /** Medida que gerou o aviso, para mostrar ao instalador */
+  detalhe?: string;
+  link?:    { href: string; texto: string };
 }
 
 const I_MAX_PV = 26;     // A — limite por entrada MPPT (Deye SUN-10K)
@@ -22,169 +26,132 @@ const PF_MIN    = 0.85;  // fator de potência baixo
 const STALE_WARN_S = 360;  // s — intervalo noturno é 300 s, aviso após 6 min
 const STALE_CRIT_S = 900;  // s — crítico só após 15 min (falha real de comunicação)
 
-export function useAlerts(
-  d: TelemetryRecord | null,
-  isSolarPeriod = true,
-  solarLoading  = false,
-): Alert[] {
+export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[] {
   return useMemo(() => {
     if (!d) return [];
-
     const alerts: Alert[] = [];
+    const n = (v: number, casas = 1) => num(v, casas);
 
-    // ── Inversor offline / sem comunicação ───────────────────────────────────
-    const deltaS        = d.delta_s ?? 0;
-    const isStandby     = d.status_code === 0;  // Standby = modo noturno esperado
-    const canCheckComms = !solarLoading && isSolarPeriod; // Só verifica durante período solar confirmado
-
-    if (canCheckComms && !isStandby && deltaS > STALE_CRIT_S) {
-      // Mais de 15 min sem leitura durante o dia e não é standby → falha real de comunicação
+    // Sem leitura com sol firme. De noite o inversor desliga, então o silêncio é normal.
+    const minutos = Math.round((d.delta_s ?? 0) / 60);
+    if (solFirme && (d.delta_s ?? 0) > STALE_CRIT_S) {
       alerts.push({
-        id: "stale",
-        severity: "critical",
-        title: "Inversor sem comunicação",
-        message: `Última leitura há ${Math.round(deltaS / 60)} min. Verifique a conexão do datalogger.`,
+        id: "stale", severity: "critical",
+        title: "O painel parou de receber dados do inversor",
+        message: "A usina pode continuar gerando, mas não conseguimos ver. Confira se a internet da casa está funcionando e se o inversor está ligado.",
+        detalhe: `Última leitura há ${minutos} min`,
       });
-    } else if (canCheckComms && !isStandby && deltaS > STALE_WARN_S) {
-      // Entre 6–15 min e não é standby → aviso (pode ser lentidão de rede)
+      return alerts; // as outras medidas são antigas e não dizem nada sobre agora
+    } else if (solFirme && (d.delta_s ?? 0) > STALE_WARN_S) {
       alerts.push({
-        id: "stale",
-        severity: "warning",
-        title: "Leitura atrasada",
-        message: `Última leitura há ${Math.round(deltaS / 60)} min. Intervalo noturno normal é 5 min.`,
+        id: "stale", severity: "warning",
+        title: "Os dados estão atrasados",
+        message: "Costuma voltar sozinho em alguns minutos.",
+        detalhe: `Última leitura há ${minutos} min`,
       });
     }
-    // Fora do período solar, standby noturno ou API ainda carregando: alertas de comunicação suprimidos.
 
-    // ── Status Fault / código inesperado ─────────────────────────────────────
     if (d.status_code === 3) {
       alerts.push({
-        id: "fault",
-        severity: "critical",
-        title: "⚡ FALHA NO INVERSOR (código 3)",
-        message: "O inversor reportou status FAULT. Reinicie o equipamento e verifique o display do inversor. Se persistir, contate suporte técnico.",
+        id: "fault", severity: "critical",
+        title: "O inversor está com defeito",
+        message: "Ele avisou que encontrou uma falha. Anote o que aparece no visor e chame o instalador.",
+        detalhe: "Status 3 (Fault)",
       });
     } else if (![0, 1, 2, 4].includes(d.status_code)) {
-      // Código fora dos valores conhecidos — pode indicar erro de firmware ou leitura corrompida
       alerts.push({
-        id: "fault_unknown",
-        severity: "warning",
-        title: `Status desconhecido (código ${d.status_code})`,
-        message: "O inversor retornou um código de status não reconhecido. Pode ser erro de leitura ou firmware não mapeado.",
+        id: "fault_unknown", severity: "warning",
+        title: "O inversor enviou um aviso que não reconhecemos",
+        message: "Se continuar por mais de um dia, mostre ao instalador.",
+        detalhe: `Status ${d.status_code}`,
       });
     }
 
-    // ── Temperatura ──────────────────────────────────────────────────────────
     if (d.temp_inversor >= TEMP_CRIT) {
       alerts.push({
-        id: "temp_crit",
-        severity: "critical",
-        title: "Temperatura crítica",
-        message: `Inversor a ${d.temp_inversor.toFixed(1)}°C (limite: ${TEMP_CRIT}°C). Risco de desligamento térmico.`,
+        id: "temp_crit", severity: "critical",
+        title: "O inversor está quente demais",
+        message: "Ele pode se desligar para se proteger. Veja se há algo tampando a ventilação e chame o instalador se não esfriar.",
+        detalhe: `${n(d.temp_inversor)} °C, limite de ${TEMP_CRIT} °C`,
       });
     } else if (d.temp_inversor >= TEMP_WARN) {
       alerts.push({
-        id: "temp_warn",
-        severity: "warning",
-        title: "Temperatura elevada",
-        message: `Inversor a ${d.temp_inversor.toFixed(1)}°C (aviso acima de ${TEMP_WARN}°C). Confira a ventilação do ambiente.`,
+        id: "temp_warn", severity: "warning",
+        title: "O inversor está mais quente que o normal",
+        message: "Deixe o espaço em volta dele livre para o ar circular.",
+        detalhe: `${n(d.temp_inversor)} °C, aviso a partir de ${TEMP_WARN} °C`,
       });
     }
 
-    // ── Corrente DC MPPT 1 ───────────────────────────────────────────────────
-    if (d.i_pv1 >= I_MAX_PV) {
-      alerts.push({
-        id: "i_pv1_crit",
-        severity: "critical",
-        title: "Sobrecorrente MPPT 1",
-        message: `Corrente de ${d.i_pv1.toFixed(2)} A excede o limite de ${I_MAX_PV} A.`,
-      });
-    } else if (d.i_pv1 >= I_MAX_PV * 0.9) {
-      alerts.push({
-        id: "i_pv1_warn",
-        severity: "warning",
-        title: "Corrente alta — MPPT 1",
-        message: `${d.i_pv1.toFixed(2)} A (${((d.i_pv1 / I_MAX_PV) * 100).toFixed(0)}% do limite de ${I_MAX_PV} A).`,
-      });
-    }
-
-    // ── Corrente DC MPPT 2 ───────────────────────────────────────────────────
-    if (d.i_pv2 >= I_MAX_PV) {
-      alerts.push({
-        id: "i_pv2_crit",
-        severity: "critical",
-        title: "Sobrecorrente MPPT 2",
-        message: `Corrente de ${d.i_pv2.toFixed(2)} A excede o limite de ${I_MAX_PV} A.`,
-      });
-    } else if (d.i_pv2 >= I_MAX_PV * 0.9) {
-      alerts.push({
-        id: "i_pv2_warn",
-        severity: "warning",
-        title: "Corrente alta — MPPT 2",
-        message: `${d.i_pv2.toFixed(2)} A (${((d.i_pv2 / I_MAX_PV) * 100).toFixed(0)}% do limite de ${I_MAX_PV} A).`,
-      });
-    }
-
-    // ── Divergência entre strings ─────────────────────────────────────────────
     const maxP = Math.max(d.p_pv1, d.p_pv2);
     const minP = Math.min(d.p_pv1, d.p_pv2);
-    const diffPct = maxP > 150 ? ((maxP - minP) / maxP) * 100 : 0;
-    if (diffPct >= 40) {
+    const vazia = maxP > 500 && Math.min(d.v_pv1, d.v_pv2) < 50;
+
+    // Corrente no limite não é perigo: o inversor corta o excesso, e essa energia se perde.
+    ([[1, d.i_pv1], [2, d.i_pv2]] as const).forEach(([entrada, i]) => {
+      const noLimite = i >= I_MAX_PV;
+      // Com uma entrada vazia, "perto do limite" tem a mesma causa do aviso abaixo
+      if (!noLimite && (vazia || i < I_MAX_PV * 0.9)) return;
       alerts.push({
-        id: "string_div",
-        severity: "warning",
-        title: "Divergência entre strings",
-        message: `MPPT 1 vs MPPT 2 com ${diffPct.toFixed(0)}% de diferença. Possível sombreamento ou sujeira.`,
+        id: `i_pv${entrada}_${noLimite ? "crit" : "warn"}`, severity: "warning",
+        title: noLimite ? "Parte do sol está sendo desperdiçada agora" : "As placas estão perto do limite do inversor",
+        message: noLimite
+          ? "As placas estão mandando mais energia do que a entrada do inversor aceita, e o excesso se perde. Mostre este aviso ao instalador."
+          : "É comum com sol muito forte. Se passar do limite, parte da energia se perde.",
+        detalhe: `Entrada PV${entrada}: ${n(i)} A de ${I_MAX_PV} A`,
+      });
+    });
+
+    if (vazia) {
+      const livre = d.v_pv2 < d.v_pv1 ? 2 : 1;
+      alerts.push({
+        id: "mppt_vazia", severity: "warning",
+        title: "A usina pode estar gerando menos do que poderia",
+        message: "O inversor tem duas entradas para as placas, mas só uma está em uso. Peça ao instalador para conferir a ligação.",
+        detalhe: `Entrada PV${livre} sem placas`,
+        link: { href: "/usina", texto: "Ver o que pedir ao instalador" },
+      });
+    } else if (maxP > 150 && (maxP - minP) / maxP >= 0.4) {
+      alerts.push({
+        id: "string_div", severity: "warning",
+        title: "Um grupo de placas está gerando bem menos que o outro",
+        message: "Pode ser sombra ou sujeira. Veja se há folhas, poeira ou algo cobrindo as placas.",
+        detalhe: `PV1 ${n(d.p_pv1, 0)} W, PV2 ${n(d.p_pv2, 0)} W`,
       });
     }
 
-    // ── Tensão de rede fora do range ─────────────────────────────────────────
-    // Só verifica quando o inversor está ativo (gerando) — em standby a tensão AC
-    // pode ser 0 ou irrelevante pois o inversor não está conectado à rede.
-    const vl1 = d.v_l1 ?? 0;
-    const isGenerating = (d.p_pv1 + d.p_pv2) > 50 || d.status_code === 2;
-    if (isGenerating && vl1 > 0) {
-      if (vl1 < V_GRID_MIN) {
-        alerts.push({
-          id: "v_grid_low",
-          severity: "warning",
-          title: "Sub-tensão na rede",
-          message: `Tensão AC L1: ${vl1.toFixed(1)} V (mín esperado: ${V_GRID_MIN} V).`,
-        });
-      } else if (vl1 > V_GRID_MAX) {
-        alerts.push({
-          id: "v_grid_high",
-          severity: "warning",
-          title: "Sobre-tensão na rede",
-          message: `Tensão AC L1: ${vl1.toFixed(1)} V (máx esperado: ${V_GRID_MAX} V).`,
-        });
-      }
+    // A rede só é avaliada com o inversor gerando; em repouso as medidas não valem
+    const gerando = d.p_pv1 + d.p_pv2 > 50 || d.status_code === 2;
+    const v = d.v_l1 ?? 0;
+    if (gerando && v > 0 && (v < V_GRID_MIN || v > V_GRID_MAX)) {
+      const baixa = v < V_GRID_MIN;
+      alerts.push({
+        id: baixa ? "v_grid_low" : "v_grid_high", severity: "warning",
+        title: baixa ? "A energia da rua está fraca" : "A energia da rua está forte demais",
+        message: "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa.",
+        detalhe: `${n(v)} V, esperado entre ${V_GRID_MIN} e ${V_GRID_MAX} V`,
+      });
     }
-
-    // ── Frequência da rede ───────────────────────────────────────────────────
     const f = d.f_grid ?? 0;
-    if (isGenerating && f > 0 && (f < F_GRID_MIN || f > F_GRID_MAX)) {
+    if (gerando && f > 0 && (f < F_GRID_MIN || f > F_GRID_MAX)) {
       alerts.push({
-        id: "freq",
-        severity: "warning",
-        title: "Frequência da rede anormal",
-        message: `Frequência: ${f.toFixed(2)} Hz (esperado: ${F_GRID_MIN}–${F_GRID_MAX} Hz — padrão BR 60 Hz).`,
+        id: "freq", severity: "warning",
+        title: "A energia da rua está instável",
+        message: "O inversor pode pausar por segurança e volta sozinho quando a rede normalizar.",
+        detalhe: `${n(f, 2)} Hz, esperado perto de 60 Hz`,
       });
     }
-
-    // ── Fator de potência baixo ───────────────────────────────────────────────
     const pf = d.fator_potencia ?? 0;
-    if (isGenerating && pf > 0 && pf < PF_MIN && d.p_ativa_total > 500) {
+    if (gerando && pf > 0 && pf < PF_MIN && d.p_ativa_total > 500) {
       alerts.push({
-        id: "pf_low",
-        severity: "info",
-        title: "Fator de potência baixo",
-        message: `FP: ${pf.toFixed(2)} (mín recomendado: ${PF_MIN}). Verifique a carga.`,
+        id: "pf_low", severity: "info",
+        title: "O inversor está com uma medida fora do comum",
+        message: "Não exige ação agora. Comente com o instalador na próxima visita.",
+        detalhe: `Fator de potência ${n(pf, 2)}, recomendado ${n(PF_MIN, 2)} ou mais`,
       });
     }
 
-    // Ordenação: critical → warning → info
     const order: Record<AlertSeverity, number> = { critical: 0, warning: 1, info: 2 };
     return alerts.sort((a, b) => order[a.severity] - order[b.severity]);
-  }, [d]);
+  }, [d, solFirme]);
 }

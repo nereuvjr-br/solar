@@ -12,8 +12,8 @@ interface TelemetryChartProps {
 type ViewMode = "dc_total" | "ac" | "strings";
 
 const VIEW_OPTIONS: { id: ViewMode; label: string }[] = [
-  { id: "dc_total", label: "Paineis DC" },
-  { id: "ac",       label: "Saida AC"   },
+  { id: "dc_total", label: "Painéis DC" },
+  { id: "ac",       label: "Saída AC"   },
   { id: "strings",  label: "Strings"    },
 ];
 
@@ -36,7 +36,7 @@ export function TelemetryChart({ data, title }: TelemetryChartProps) {
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-medium text-slate-400 uppercase tracking-wider">
-          {title || "Producao Fotovoltaica (Hoje)"}
+          {title || "Produção fotovoltaica (Hoje)"}
         </h3>
         <div className="flex gap-1 bg-slate-800 rounded-lg p-0.5">
           {VIEW_OPTIONS.map((opt) => (
@@ -106,7 +106,7 @@ export function TelemetryChart({ data, title }: TelemetryChartProps) {
               <Area
                 type="monotone"
                 dataKey="pv_total"
-                name="Paineis DC"
+                name="Painéis DC"
                 stroke="#eab308"
                 strokeWidth={2}
                 fillOpacity={1}
@@ -119,7 +119,7 @@ export function TelemetryChart({ data, title }: TelemetryChartProps) {
               <Area
                 type="monotone"
                 dataKey="power"
-                name="Saida AC"
+                name="Saída AC"
                 stroke="#38bdf8"
                 strokeWidth={2}
                 fillOpacity={1}

@@ -2,7 +2,8 @@
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN npm ci --prefer-offline
+# package-lock.json não é versionado; usa npm ci apenas quando ele existir
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 
 # ─── Stage 2: build ───────────────────────────────────────────────────────────
 FROM node:20-alpine AS builder

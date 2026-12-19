@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import websockets
-from fastapi import FastAPI, Query, HTTPException, Body, Depends, status
+from fastapi import FastAPI, Query, HTTPException, Body, Depends, File, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
@@ -27,7 +27,9 @@ from pysolarmanv5 import PySolarmanV5
 
 import db
 import config
+import faturas
 import log_manager
+import usina
 from config import API_HOST, API_PORT, JWT_SECRET_KEY, JWT_ALGORITHM
 
 # ─── Configuração de Segurança ────────────────────────────────────────────────
@@ -89,7 +91,8 @@ app.add_middleware(
 def on_startup() -> None:
     """Garante que o banco e a tabela existam ao iniciar a API."""
     db.init_db()
-    
+    faturas.init_schema()
+
     # Carrega configurações salvas no banco para o módulo config (Persistence)
     try:
         saved_configs = db.obter_configs()
@@ -290,6 +293,62 @@ def get_summary(
 def ping():
     """Retorna o estado básico da API para teste de conectividade."""
     return {"status": "online", "server_time": datetime.now().isoformat()}
+
+
+# ─── Usina e faturas ──────────────────────────────────────────────────────────
+
+@app.get("/v1/diario", summary="Geração por dia", tags=["Usina"])
+def get_diario(dias: int = Query(default=90, ge=1, le=800)) -> dict:
+    return {"dias": usina.diario(dias)}
+
+
+@app.get("/v1/usina", summary="Gerado x previsto e diagnóstico", tags=["Usina"])
+def get_usina() -> dict:
+    return usina.desempenho()
+
+
+@app.get(
+    "/v1/faturas",
+    summary="Faturas das casas, totais e economia",
+    tags=["Faturas"],
+    dependencies=[Depends(get_current_user)],
+)
+def get_faturas() -> dict:
+    return faturas.resumo()
+
+
+TAMANHO_MAX_PDF = 10 * 1024 * 1024
+
+
+@app.post(
+    "/v1/faturas",
+    summary="Importa uma fatura da Energisa (PDF)",
+    tags=["Faturas"],
+    dependencies=[Depends(get_current_user)],
+)
+def importar_fatura(arquivo: UploadFile = File(...)) -> dict:
+    """Lê o PDF em memória e guarda só os números; o arquivo não é armazenado."""
+    conteudo = arquivo.file.read(TAMANHO_MAX_PDF + 1)
+    if len(conteudo) > TAMANHO_MAX_PDF:
+        raise HTTPException(status_code=413, detail="PDF maior que 10 MB.")
+    try:
+        f = faturas.ler_pdf(conteudo)
+    except faturas.FaturaInvalida as e:
+        raise HTTPException(status_code=422, detail=f"Fatura não importada: {e}.")
+    nova = faturas.salvar(f)
+    return {"nova": nova, "referencia": f["referencia"], "cidade": f["cidade"]}
+
+
+@app.delete(
+    "/v1/faturas/{uc}/{referencia}",
+    summary="Remove uma fatura importada",
+    tags=["Faturas"],
+    dependencies=[Depends(get_current_user)],
+)
+def excluir_fatura(uc: str, referencia: str) -> dict:
+    if not faturas.excluir(uc, referencia):
+        raise HTTPException(status_code=404, detail="Fatura não encontrada.")
+    return {"ok": True}
 
 
 # ─── Endpoints de Configuração ───────────────────────────────────────────────

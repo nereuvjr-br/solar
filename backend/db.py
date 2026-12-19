@@ -242,13 +242,14 @@ def obter_historico(
         query += " AND timestamp <= ?"
         params.append(data_fim)
 
-    query += " ORDER BY timestamp ASC LIMIT ?"
+    # Pega as leituras mais recentes do período e devolve em ordem cronológica
+    query += " ORDER BY timestamp DESC LIMIT ?"
     params.append(limite)
 
     conn = get_connection()
     try:
         rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r) for r in reversed(rows)]
     finally:
         conn.close()
 
