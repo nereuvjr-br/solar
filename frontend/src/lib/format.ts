@@ -25,3 +25,8 @@ export const hojeISO = () => {
 /** Hora no fuso da usina: "17:36" */
 export const horaLocal = (d: Date) =>
   d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Recife" });
+
+const MESES_LONGOS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** "2026-12" → "dezembro de 2026" */
+export const mesLongo = (ref: string) => `${MESES_LONGOS[Number(ref.slice(5, 7)) - 1]} de ${ref.slice(0, 4)}`;

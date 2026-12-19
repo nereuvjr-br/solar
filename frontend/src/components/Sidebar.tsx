@@ -18,11 +18,12 @@ import {
   Bell,
   Terminal,
   Receipt,
+  Gauge,
   PanelsTopLeft,
   Menu,
   X,
 } from "lucide-react";
-import { useSolarTelemetry } from "@/hooks/useSolarTelemetry";
+import { useLeitura } from "@/hooks/useLeitura";
 import { num } from "@/lib/format";
 import { useAlerts } from "@/hooks/useAlerts";
 import { AlertBadge } from "@/components/AlertPanel";
@@ -30,6 +31,7 @@ import { useSunriseSunset } from "@/hooks/useSunriseSunset";
 
 const NAV = [
   { href: "/",          label: "Início",   icon: LayoutDashboard },
+  { href: "/completo",  label: "Painel completo", icon: Gauge },
   { href: "/contas",    label: "Contas de luz", icon: Receipt },
   { href: "/usina",     label: "Usina",       icon: PanelsTopLeft },
   { href: "/alertas",   label: "Alertas",     icon: Bell },
@@ -42,25 +44,9 @@ export function Sidebar() {
   const pathname = usePathname();
   const [aberto, setAberto] = useState(false);
   const router = useRouter();
-  const { status: wsStatus, data: wsData } = useSolarTelemetry();
-
-  // REST polling como fallback — mesmo padrão do dashboard
-  const { data: restData } = useSWR(
-    "current-sidebar",
-    () => api.current(),
-    { refreshInterval: 30000, revalidateOnFocus: true }
-  );
-
-  // WS tem prioridade; REST é fallback
-  const data = wsData ?? restData ?? null;
-  const status = wsData
-    ? wsStatus
-    : restData
-    ? "online"
-    : wsStatus;
-
+  const { d: data, isLoading } = useLeitura();
   const { solFirme } = useSunriseSunset();
-  const alerts = useAlerts(data ?? null, solFirme);
+  const alerts = useAlerts(data, solFirme);
   const alertCount = alerts.length;
   const hasCritical = alerts.some((a) => a.severity === "critical");
 
@@ -129,7 +115,7 @@ export function Sidebar() {
                 <span className={clsx("text-xs", hasCritical ? "text-red-400" : "text-blue-400")}>{hasCritical ? "Sem notícias da usina" : "Em repouso"}</span>
               </>
             )
-          ) : wsStatus === "connecting" ? (
+          ) : isLoading ? (
             <>
               <span className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse" />
               <span className="text-xs text-yellow-400">Conectando...</span>

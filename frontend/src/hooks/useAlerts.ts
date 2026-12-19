@@ -123,7 +123,14 @@ export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[]
     // A rede só é avaliada com o inversor gerando; em repouso as medidas não valem
     const gerando = d.p_pv1 + d.p_pv2 > 50 || d.status_code === 2;
     const v = d.v_l1 ?? 0;
-    if (gerando && v > 0 && (v < V_GRID_MIN || v > V_GRID_MAX)) {
+    if (gerando && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
+      alerts.push({
+        id: "v_grid_off", severity: "critical",
+        title: "O inversor está desligado da rede",
+        message: "Há sol nas placas, mas a energia não está saindo. Veja se faltou luz na casa ou se o disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.",
+        detalhe: `${n(v)} V na saída, ${n(Math.max(d.v_pv1, d.v_pv2))} V nas placas`,
+      });
+    } else if (gerando && v > 0 && (v < V_GRID_MIN || v > V_GRID_MAX)) {
       const baixa = v < V_GRID_MIN;
       alerts.push({
         id: baixa ? "v_grid_low" : "v_grid_high", severity: "warning",

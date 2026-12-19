@@ -33,6 +33,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 import websockets  # type: ignore
@@ -66,13 +67,16 @@ def enqueue(dados: Dict[str, Any]) -> None:
     if _loop is None or not _loop.is_running():
         return  # WS client ainda não iniciou — dados apenas ficam no SQLite
 
+    # O horário vai junto para a tela saber a idade da leitura, mesmo se ela esperar na fila
+    mensagem = {**dados, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
     async def _put():
         if _queue.full():
             try:
                 _queue.get_nowait()  # Descarta o item mais antigo
             except asyncio.QueueEmpty:
                 pass
-        await _queue.put(dados)
+        await _queue.put(mensagem)
 
     _loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_put()))
 

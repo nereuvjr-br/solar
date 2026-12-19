@@ -1,20 +1,20 @@
 // src/app/page.tsx — Início: a usina explicada para quem não é da área
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { AlertTriangle, CheckCircle2, ChevronDown, CloudSun, Moon, Sun, WifiOff, XCircle } from "lucide-react";
-import { useSolarTelemetry } from "@/hooks/useSolarTelemetry";
+import { AlertTriangle, CheckCircle2, ChevronRight, CloudSun, Moon, Sun, WifiOff, XCircle } from "lucide-react";
+import { useLeitura } from "@/hooks/useLeitura";
 import { useSunriseSunset } from "@/hooks/useSunriseSunset";
 import { useAlerts, type Alert } from "@/hooks/useAlerts";
 import { AlertPanel } from "@/components/AlertPanel";
-import { DetalhesTecnicos } from "@/components/DetalhesTecnicos";
 import { EnergyFlow } from "@/components/EnergyFlow";
+import { Glossario, Recolhido } from "@/components/Recolhido";
 import { WeatherCard } from "@/components/WeatherCard";
 import { COR, Indicador, Painel, Vazio, dica, eixo } from "@/components/charts";
 import { api } from "@/lib/api";
@@ -24,8 +24,7 @@ import type { DiaGeracao, FaturasResumo, TelemetryRecord } from "@/types/telemet
 const link = "text-sm text-slate-200 underline underline-offset-2 hover:text-white";
 
 export default function InicioPage() {
-  const { data: ws } = useSolarTelemetry();
-  const { data: rest, isLoading } = useSWR("current", () => api.current(), { refreshInterval: 30_000 });
+  const { d, isLoading } = useLeitura();
   const hoje = hojeISO();
   const { data: historico } = useSWR(["history-today", hoje], () => api.history(hoje, undefined, 5000), { refreshInterval: 60_000 });
   const { data: usina }   = useSWR("usina", api.usina, { refreshInterval: 300_000 });
@@ -33,8 +32,6 @@ export default function InicioPage() {
   const { data: faturas } = useSWR("faturas", api.faturas);
   const { data: sol, nowSolar, solFirme } = useSunriseSunset();
 
-  // A API informa há quanto tempo é a leitura; o tempo real só vence quando é mais novo
-  const d = ws && rest ? (rest.timestamp >= ws.timestamp ? rest : ws) : ws ?? rest ?? null;
   const avisos = useAlerts(d, solFirme);
 
   if (!d) {
@@ -104,10 +101,14 @@ export default function InicioPage() {
         <Contas f={faturas} />
       </div>
 
-      <Recolhido titulo="O que significam essas palavras?"><Glossario /></Recolhido>
-      <Recolhido titulo="Detalhes técnicos (para o instalador)">
-        <DetalhesTecnicos d={d} historico={historico?.data ?? []} />
-      </Recolhido>
+      <Recolhido titulo="O que significam essas palavras?"><Glossario palavras={PALAVRAS} /></Recolhido>
+      <Link href="/completo" className="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-4 md:px-5 py-4 hover:border-slate-600">
+        <span>
+          <span className="block text-sm font-semibold text-white">Abrir o painel completo</span>
+          <span className="block text-sm text-slate-400">Todas as medidas, gráficos e tabelas, para você ou o instalador</span>
+        </span>
+        <ChevronRight size={18} className="shrink-0 text-slate-400" />
+      </Link>
     </div>
   );
 }
@@ -290,41 +291,12 @@ function Contas({ f }: { f?: FaturasResumo }) {
   );
 }
 
-// ─── Áreas recolhidas ────────────────────────────────────────────────────────
+// ─── Palavras ────────────────────────────────────────────────────────
 
-function Recolhido({ titulo, children }: { titulo: string; children: React.ReactNode }) {
-  const [aberto, setAberto] = useState(false);
-  return (
-    <section className="border border-slate-800 rounded-xl">
-      <h2>
-        <button type="button" aria-expanded={aberto} onClick={() => setAberto((v) => !v)}
-          className="w-full flex items-center justify-between gap-3 px-4 md:px-5 py-4 text-sm font-semibold text-slate-200 hover:text-white text-left">
-          {titulo}
-          <ChevronDown size={18} className={`shrink-0 transition-transform ${aberto ? "rotate-180" : ""}`} />
-        </button>
-      </h2>
-      {aberto && <div className="px-4 md:px-5 pb-5">{children}</div>}
-    </section>
-  );
-}
-
-const PALAVRAS = [
+const PALAVRAS: [string, string][] = [
   ["kW (quilowatt)", "A força da geração neste instante, como a velocidade de um carro."],
   ["kWh (quilowatt-hora)", "A quantidade de energia gerada ou usada, como a distância percorrida. É o que aparece na conta de luz."],
   ["Inversor", "O aparelho na parede que transforma a energia das placas na energia das tomadas."],
   ["Crédito", "A energia que sobra vai para a rede da Energisa e abate o consumo depois, inclusive em outra casa sua."],
   ["Esperado", "A média prevista no projeto da usina. Dias de chuva ficam abaixo e dias de sol forte ficam acima."],
 ];
-
-function Glossario() {
-  return (
-    <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-      {PALAVRAS.map(([nome, texto]) => (
-        <div key={nome}>
-          <dt className="font-semibold text-white">{nome}</dt>
-          <dd className="text-slate-300 mt-0.5">{texto}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
