@@ -1,7 +1,7 @@
 // src/app/completo/page.tsx — Painel completo: todas as medidas, gráficos e tabelas
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import {
@@ -162,16 +162,14 @@ const hora = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? String(Math.round(
 
 type Serie = { chave: string; nome: string; cor: string; tracejada?: boolean };
 
-function Curvas() {
+const Curvas = memo(function Curvas() {
   const hoje = hojeISO();
   const [dia, setDia] = useState(hoje);
-  const { data, error, isLoading } = useSWR(["curvas", dia], () => api.history(dia, `${dia} 23:59:59`, 5000),
+  const { data, error, isLoading } = useSWR(["curvas", dia], () => api.curva(dia, dia),
     { refreshInterval: dia === hoje ? 60_000 : 0 });
 
   const pontos = useMemo(() => {
-    const l = data?.data ?? [];
-    const passo = Math.max(Math.ceil(l.length / 600), 1);
-    return l.filter((_, i) => i % passo === 0 || i === l.length - 1).map((r) => ({
+    return (data?.data ?? []).map((r) => ({
       ...r, min: Number(r.timestamp.slice(11, 13)) * 60 + Number(r.timestamp.slice(14, 16)) + Number(r.timestamp.slice(17, 19)) / 60,
     }));
   }, [data]);
@@ -187,7 +185,6 @@ function Curvas() {
       <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
         Dia
         <input type="date" value={dia} max={hoje} onChange={(e) => e.target.value && setDia(e.target.value)} className={campo} />
-        {data && <span className="text-slate-400">{num(data.count)} leituras</span>}
       </label>
       {error ? <Vazio>Não foi possível carregar as curvas.</Vazio>
         : pontos.length === 0 ? <Vazio>{isLoading ? "Carregando…" : `Não há leituras em ${dataBR(dia)}.`}</Vazio> : (
@@ -205,7 +202,7 @@ function Curvas() {
       )}
     </>
   );
-}
+});
 
 function Curva({ titulo, unidade, casas = 0, pontos, series, zero, limite, altura = 210, className }: {
   titulo: string; unidade: string; casas?: number; pontos: object[]; series: Serie[]; zero?: boolean;
@@ -234,7 +231,7 @@ function Curva({ titulo, unidade, casas = 0, pontos, series, zero, limite, altur
 
 // ─── Geração ─────────────────────────────────────────────────────────────────
 
-function Geracao({ u, porKwh }: { u?: Usina; porKwh?: number | null }) {
+const Geracao = memo(function Geracao({ u, porKwh }: { u?: Usina; porKwh?: number | null }) {
   const [periodo, setPeriodo] = useState(30);
   const { data } = useSWR(["diario", periodo], () => api.diario(periodo), { refreshInterval: 300_000 });
   const dias = data?.dias ?? [];
@@ -303,11 +300,11 @@ function Geracao({ u, porKwh }: { u?: Usina; porKwh?: number | null }) {
       </Painel>
     </>
   );
-}
+});
 
 // ─── Contas ──────────────────────────────────────────────────────────────────
 
-function TotaisContas({ r }: { r: FaturasResumo }) {
+const TotaisContas = memo(function TotaisContas({ r }: { r: FaturasResumo }) {
   const t = r.totais;
   if (!t.meses.length) return null;
   const n = t.meses.length;
@@ -334,7 +331,7 @@ function TotaisContas({ r }: { r: FaturasResumo }) {
       </Painel>
     </div>
   );
-}
+});
 
 const rs = (v: number | string) => reais(Number(v));
 
@@ -366,7 +363,7 @@ const COLUNAS_FATURA: Coluna<Fatura>[] = [
   { grupo: "Leitura", nome: "Vencimento", valor: (f) => f.vencimento, formato: (v) => dataBR(String(v)) },
 ];
 
-function TabelaFaturas({ r }: { r: FaturasResumo }) {
+const TabelaFaturas = memo(function TabelaFaturas({ r }: { r: FaturasResumo }) {
   const [uc, setUc] = useState("");
   const linhas = r.faturas.filter((f) => !uc || f.uc === uc).reverse();
   const parciais = [...new Set(r.faturas.map((f) => f.referencia))].filter((x) => !r.totais.meses.includes(x));
@@ -389,13 +386,13 @@ function TabelaFaturas({ r }: { r: FaturasResumo }) {
       )}
     </Painel>
   );
-}
+});
 
 // ─── Sistema ─────────────────────────────────────────────────────────────────
 
 const GRAVIDADE = { critical: "Grave", warning: "Atenção", info: "Informação" } as const;
 
-function Sistema() {
+const Sistema = memo(function Sistema() {
   const { data: resumo }  = useSWR("summary", () => api.summary(), { refreshInterval: 60_000 });
   const { data: alertas } = useSWR("alertas-recentes", () => api.alerts({ limite: 8 }), { refreshInterval: 60_000 });
   const { data: logs }    = useSWR("logs-stats", api.logsStats, { refreshInterval: 300_000 });
@@ -430,4 +427,4 @@ function Sistema() {
       </Painel>
     </div>
   );
-}
+});

@@ -95,6 +95,9 @@ export const api = {
       ...(end    ? { end }    : {}),
       limit: String(limit),
     })}`),
+  /** Período inteiro resumido em cerca de `pontos` leituras, para gráficos */
+  curva:    (start: string, end: string, pontos = 600) =>
+    get<HistoryResponse>(`/history?${new URLSearchParams({ start, end: `${end} 23:59:59`, pontos: String(pontos) })}`),
   config:   ()                                      => get<SystemConfig>("/config"),
   saveConfig: (cfg: Partial<SystemConfig>)          => post<any>("/config", cfg),
   testConnection: (cfg: Partial<SystemConfig>): Promise<{ success: boolean; message: string }> =>

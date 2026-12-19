@@ -1,6 +1,7 @@
 // src/components/GraficosContas.tsx — Gráficos de energia, créditos e custos das casas
 "use client";
 
+import { memo } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { COR, Painel, dica, eixo, emKwh, legenda } from "@/components/charts";
 import { mesCurto, num, reais } from "@/lib/format";
@@ -15,7 +16,7 @@ const COBRANCAS = [
 
 const margem = { top: 8, right: 8, left: -10, bottom: 0 };
 
-export function GraficosContas({ r }: { r: FaturasResumo }) {
+export const GraficosContas = memo(function GraficosContas({ r }: { r: FaturasResumo }) {
   const geradora = r.unidades.find((u) => u.papel === "geradora");
   const recebedora = r.unidades.find((u) => u.papel === "recebedora");
   const nomeG = geradora?.cidade ?? "Geradora";
@@ -99,4 +100,4 @@ export function GraficosContas({ r }: { r: FaturasResumo }) {
       ))}
     </div>
   );
-}
+});

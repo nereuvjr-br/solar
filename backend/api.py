@@ -219,6 +219,12 @@ def get_history(
         le=10000,
         description="Máximo de pontos retornados (padrão 1440 = 1 dia a 1 min/ponto).",
     ),
+    pontos: Optional[int] = Query(
+        default=None,
+        ge=50,
+        le=5000,
+        description="Resume o período inteiro em cerca desta quantidade de leituras (ignora `limit`).",
+    ),
 ) -> dict:
     """
     Retorna a série temporal de leituras para construção de gráficos.
@@ -239,6 +245,7 @@ def get_history(
         data_inicio=start_norm,
         data_fim=end_norm,
         limite=limit,
+        pontos=pontos,
     )
 
     return {

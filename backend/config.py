@@ -63,7 +63,10 @@ REG_P_TOTAL   = _int("REG_P_TOTAL", 84)
 REG_PF        = _int("REG_PF",      0)
 
 # ─── Coleta ───────────────────────────────────────────────────────────────────
-INTERVALO_NORMAL_S  = _int("INTERVALO_NORMAL_S",  30)
+# Leitura do inversor. Os registradores mudam a cada 1,3–1,8 s: abaixo de 2 s os valores se repetem.
+INTERVALO_NORMAL_S  = _int("INTERVALO_NORMAL_S",  2)
+# Gravação no banco e avaliação de alertas
+INTERVALO_BANCO_S   = _int("INTERVALO_BANCO_S",   10)
 INTERVALO_NOTURNO_S = _int("INTERVALO_NOTURNO_S", 300)
 MARGEM_SOLAR_MIN    = _int("MARGEM_SOLAR_MIN",     30)
 MAX_TENTATIVAS_SOCKET = _int("MAX_TENTATIVAS_SOCKET", 3)

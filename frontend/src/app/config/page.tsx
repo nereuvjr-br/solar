@@ -29,7 +29,7 @@ const DEFAULT_CONFIG: SystemConfig = {
   inverter_port:     8899,
   logger_sn:         2918759510,
   mb_slave_id:       1,
-  intervalo_normal:  30,
+  intervalo_normal:  2,
   intervalo_noturno: 300,
   ws_enabled:        true,
   ws_server_url:     "ws://seu-servidor.com:8765/ws/device",
@@ -314,11 +314,11 @@ export default function ConfigPage() {
               <Input
                 label="Intervalo diurno (segundos)"
                 type="number"
-                min={5}
+                min={2}
                 max={300}
                 value={cfg.intervalo_normal}
                 onChange={(e) => set("intervalo_normal", Number(e.target.value))}
-                hint="Recomendado: 30 s — durante produção solar"
+                hint="Mínimo: 2 s. A tela recebe cada leitura; o histórico grava a cada 10 s"
               />
               <Input
                 label="Intervalo noturno (segundos)"

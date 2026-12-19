@@ -8,7 +8,8 @@ Fluxo principal:
   3. Converte os valores brutos (÷10 ou ÷100 conforme o manual).
   4. Calcula as potências DC (P = V × I) para cada string.
   5. Persiste o registro completo no banco SQLite via db.py.
-  6. Aguarda INTERVALO_NORMAL_S (30 s) e repete.
+  6. Aguarda INTERVALO_NORMAL_S e repete. Toda leitura vai para a tela;
+     o banco e os alertas ficam no ritmo de INTERVALO_BANCO_S.
   7. Gestão de estado noturno: ao receber TimeoutError / ConnectionRefused /
      NoSocketAvailableError (inversor desligado sem sol), entra em modo de
      espera longa e registra: "Inversor Offline - Aguardando luz solar".
@@ -145,10 +146,8 @@ def carregar_config_banco() -> None:
     }
 
     try:
-        db.init_db()  # garante que a tabela existe
         saved_configs = db.obter_configs()
         if not saved_configs:
-            logger.info("Collector: Nenhuma configuração salva no banco. Usando defaults.")
             return
 
         for json_key, valor_str in saved_configs.items():
@@ -184,6 +183,12 @@ def _offset(reg_abs: int, bloco_start: int) -> int:
 
 # ─── Leitura dos registradores ────────────────────────────────────────────────
 
+def _usa_bloco_c() -> bool:
+    inicio, fim = config.BLOCO_C_START, config.BLOCO_C_START + config.BLOCO_C_COUNT
+    return any(inicio <= v < fim for k, v in vars(config).items()
+               if k.startswith("REG_") and isinstance(v, int))
+
+
 def _ler_telemetria(modbus: PySolarmanV5) -> dict:
     """
     Realiza a leitura dos registradores em blocos e retorna um dict formatado.
@@ -192,12 +197,12 @@ def _ler_telemetria(modbus: PySolarmanV5) -> dict:
     try:
         # Bloco A (reg 58–90) — Status, Energia, Temperatura
         bloco_a = modbus.read_holding_registers(register_addr=config.BLOCO_A_START, quantity=config.BLOCO_A_COUNT)
-        time.sleep(0.5)
         # Bloco B (reg 109–112) — Strings DC
         bloco_b = modbus.read_holding_registers(register_addr=config.BLOCO_B_START, quantity=config.BLOCO_B_COUNT)
-        time.sleep(0.5)
-        # Bloco C (reg 596–615) — Saída AC (alguns modelos)
-        bloco_c = modbus.read_holding_registers(register_addr=config.BLOCO_C_START, quantity=config.BLOCO_C_COUNT)
+        # Bloco C (reg 596–615) — Saída AC (alguns modelos); só é lido se algum registrador estiver nele
+        bloco_c = []
+        if _usa_bloco_c():
+            bloco_c = modbus.read_holding_registers(register_addr=config.BLOCO_C_START, quantity=config.BLOCO_C_COUNT)
     except Exception as e:
         logger.error(f"Erro na leitura Modbus: {e}")
         raise
@@ -287,6 +292,32 @@ def _criar_cliente() -> PySolarmanV5:
     # Dá um tempo para o socket firmar no Windows antes de fazer a primeira leitura.
     time.sleep(1)
     return client
+
+
+def _fechar(modbus) -> None:
+    try:
+        modbus.sock.close()
+    except Exception:
+        pass
+
+
+def _ler_com_conexao(modbus):
+    """
+    Lê usando a conexão já aberta. Se ela caiu, reconecta uma vez antes de
+    tratar como falha. Retorna (conexão, dados).
+    """
+    if modbus is not None:
+        try:
+            return modbus, _ler_telemetria(modbus)
+        except Exception as e:
+            logger.warning("Conexão com o inversor caiu (%s). Reconectando.", e)
+            _fechar(modbus)
+    modbus = _criar_cliente()
+    try:
+        return modbus, _ler_telemetria(modbus)
+    except Exception:
+        _fechar(modbus)
+        raise
 
 
 # ─── Avaliação de Alertas Telegram ────────────────────────────────────────────────
@@ -392,8 +423,9 @@ def run() -> None:
     Loop infinito de coleta de telemetria.
     Deve ser executado como processo independente (systemd / Docker).
     """
+    db.init_db()
     carregar_config_banco()
-    
+
     logger.info(
         "Collector iniciado — alvo: %s:%d  S/N: %d",
         config.INVERTER_IP, config.INVERTER_PORT, config.LOGGER_SN,
@@ -412,17 +444,30 @@ def run() -> None:
     _estava_offline = False
     _resumo_enviado_hoje = False
 
+    modbus = None
+    alvo = None
+    ultima_gravacao = ultimo_log = float("-inf")
+
     while True:
-        # Recarrega do banco a cada ciclo para pegar mudanças feitas via API
-        carregar_config_banco()
-        
-        modbus = None
+        inicio = time.monotonic()
+        gravar = inicio - ultima_gravacao >= config.INTERVALO_BANCO_S - 0.5
+        if gravar:
+            # Pega mudanças feitas via API; se o endereço mudou, reconecta
+            carregar_config_banco()
+            novo_alvo = (config.INVERTER_IP, config.INVERTER_PORT, config.LOGGER_SN, config.MB_SLAVE_ID)
+            if modbus is not None and novo_alvo != alvo:
+                _fechar(modbus)
+                modbus = None
+            alvo = novo_alvo
+
+        manter_conexao = False
         try:
-            modbus = _criar_cliente()
-            dados  = _ler_telemetria(modbus)
+            modbus, dados = _ler_com_conexao(modbus)
 
             # ── Inserção no banco ────────────────────────────────────────────
-            db.inserir_telemetria(dados)
+            if gravar:
+                db.inserir_telemetria(dados)
+                ultima_gravacao = inicio
 
             # ── Push para a nuvem via WebSocket ───────────────────────────────
             if config.WS_ENABLED:
@@ -437,40 +482,46 @@ def run() -> None:
                 # Notifica recuperação de comunicação
                 tg.resolve_if_active("offline", "Inversor voltou a comunicar")
 
-            # ── Avaliação de alertas para Telegram ───────────────────────────
-            _avaliar_alertas_telegram(dados)
+            if gravar:
+                # ── Avaliação de alertas para Telegram ───────────────────────────
+                _avaliar_alertas_telegram(dados)
 
-            # ── Resumo diário às 20h ─────────────────────────────────────────
-            hora_atual = datetime.now().hour
-            if hora_atual == 20 and not _resumo_enviado_hoje:
-                tg.send_daily_summary(
-                    e_dia=dados["e_dia"],
-                    p_pico=dados["p_pv1"] + dados["p_pv2"],
-                    temp_max=dados["temp_inversor"],
-                    horas_sol=0.0,  # placeholder — pode calcular do histórico
-                )
-                _resumo_enviado_hoje = True
-            elif hora_atual != 20:
-                _resumo_enviado_hoje = False
+                # ── Resumo diário às 20h ─────────────────────────────────────────
+                hora_atual = datetime.now().hour
+                if hora_atual == 20 and not _resumo_enviado_hoje:
+                    tg.send_daily_summary(
+                        e_dia=dados["e_dia"],
+                        p_pico=dados["p_pv1"] + dados["p_pv2"],
+                        temp_max=dados["temp_inversor"],
+                        horas_sol=0.0,  # placeholder — pode calcular do histórico
+                    )
+                    _resumo_enviado_hoje = True
+                elif hora_atual != 20:
+                    _resumo_enviado_hoje = False
 
-            # -- Formatação do log AC --
-            msg_ac = f"AC: L1={dados['v_l1']:.1f}V"
-            if config.REG_V_L2 > 0:
-                msg_ac += f" L2={dados['v_l2']:.1f}V L3={dados['v_l3']:.1f}V"
+                # -- Formatação do log AC --
+                msg_ac = f"AC: L1={dados['v_l1']:.1f}V"
+                if config.REG_V_L2 > 0:
+                    msg_ac += f" L2={dados['v_l2']:.1f}V L3={dados['v_l3']:.1f}V"
 
-            logger.info(
-                "[✓] PV1: %.1fV/%.1fA (%dW) | PV2: %.1fV/%.1fA (%dW) | "
-                "%s | P=%dW | E_dia=%.2fkWh | Temp=%.1f°C",
-                dados["v_pv1"], dados["i_pv1"], dados["p_pv1"],
-                dados["v_pv2"], dados["i_pv2"], dados["p_pv2"],
-                msg_ac,
-                dados["p_ativa_total"],
-                dados["e_dia"],
-                dados["temp_inversor"],
-            )
+                # Um log por minuto basta: as leituras já estão no banco
+                if inicio - ultimo_log >= 59:
+                    ultimo_log = inicio
+                    logger.info(
+                        "[✓] PV1: %.1fV/%.1fA (%dW) | PV2: %.1fV/%.1fA (%dW) | "
+                        "%s | P=%dW | E_dia=%.2fkWh | Temp=%.1f°C",
+                        dados["v_pv1"], dados["i_pv1"], dados["p_pv1"],
+                        dados["v_pv2"], dados["i_pv2"], dados["p_pv2"],
+                        msg_ac,
+                        dados["p_ativa_total"],
+                        dados["e_dia"],
+                        dados["temp_inversor"],
+                    )
 
             # ── Intervalo de Coleta ──────────────────────────────────────────
-            time.sleep(config.INTERVALO_NORMAL_S)
+            manter_conexao = True
+            gasto = time.monotonic() - inicio
+            time.sleep(max(config.INTERVALO_NORMAL_S - gasto, 0.5))
 
         except (ConnectionRefusedError, TimeoutError, OSError) as e:
             # Erro de conexão genérico (ex: inversor dormindo à noite)
@@ -580,12 +631,9 @@ def run() -> None:
             time.sleep(10)
 
         finally:
-            if modbus:
-                try:
-                    # Tenta fechar o socket do cliente PySolarmanV5
-                    modbus.sock.close()
-                except:
-                    pass
+            if modbus is not None and not manter_conexao:
+                _fechar(modbus)
+                modbus = None
 
 
 if __name__ == "__main__":

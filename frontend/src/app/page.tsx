@@ -1,7 +1,7 @@
 // src/app/page.tsx — Início: a usina explicada para quem não é da área
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import {
@@ -26,7 +26,7 @@ const link = "text-sm text-slate-200 underline underline-offset-2 hover:text-whi
 export default function InicioPage() {
   const { d, isLoading } = useLeitura();
   const hoje = hojeISO();
-  const { data: historico } = useSWR(["history-today", hoje], () => api.history(hoje, undefined, 5000), { refreshInterval: 60_000 });
+  const { data: historico } = useSWR(["history-today", hoje], () => api.curva(hoje, hoje), { refreshInterval: 60_000 });
   const { data: usina }   = useSWR("usina", api.usina, { refreshInterval: 300_000 });
   const { data: diario }  = useSWR("diario", () => api.diario(30), { refreshInterval: 300_000 });
   const { data: faturas } = useSWR("faturas", api.faturas);
@@ -209,7 +209,7 @@ function Saude({ d, avisos }: { d: TelemetryRecord; avisos: Alert[] }) {
 
 // ─── Gráficos ────────────────────────────────────────────────────────────────
 
-function GraficoHoje({ dados }: { dados: TelemetryRecord[] }) {
+const GraficoHoje = memo(function GraficoHoje({ dados }: { dados: TelemetryRecord[] }) {
   const pontos = useMemo(() => dados.map((r) => ({
     min: Number(r.timestamp.slice(11, 13)) * 60 + Number(r.timestamp.slice(14, 16)),
     kw: r.p_ativa_total / 1000,
@@ -232,9 +232,9 @@ function GraficoHoje({ dados }: { dados: TelemetryRecord[] }) {
     {inicio > 480 && <p className="text-xs text-slate-400 mt-2">Hoje as medições começaram às {hora(inicio)}. A geração de antes disso não aparece na curva.</p>}
     </>
   );
-}
+});
 
-function GraficoDias({ dias, previsto }: { dias: DiaGeracao[]; previsto?: number }) {
+const GraficoDias = memo(function GraficoDias({ dias, previsto }: { dias: DiaGeracao[]; previsto?: number }) {
   if (dias.length === 0) return <Vazio>Ainda não há dias registrados.</Vazio>;
   return (
     <>
@@ -251,11 +251,11 @@ function GraficoDias({ dias, previsto }: { dias: DiaGeracao[]; previsto?: number
       {dias.length < 7 && <p className="text-xs text-slate-400 mt-2">O gráfico se completa com o passar dos dias.</p>}
     </>
   );
-}
+});
 
 // ─── Contas de luz ───────────────────────────────────────────────────────────
 
-function Contas({ f }: { f?: FaturasResumo }) {
+const Contas = memo(function Contas({ f }: { f?: FaturasResumo }) {
   const ultimas = (f?.unidades ?? [])
     .map((u) => f!.faturas.filter((x) => x.uc === u.uc).at(-1))
     .filter((x) => x != null);
@@ -289,7 +289,7 @@ function Contas({ f }: { f?: FaturasResumo }) {
       <p className="mt-4"><Link href="/contas" className={link}>Ver todas as contas</Link></p>
     </Painel>
   );
-}
+});
 
 // ─── Palavras ────────────────────────────────────────────────────────
 

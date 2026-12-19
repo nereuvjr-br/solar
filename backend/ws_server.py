@@ -85,7 +85,7 @@ async def handle_device(ws: WebSocketServerProtocol) -> None:
                 device  = msg.get("device", "unknown")
                 _last_payload = payload
 
-                logger.info(
+                logger.debug(
                     "[device] %s → P=%dW | E_dia=%.2fkWh | Temp=%.1f°C",
                     device,
                     payload.get("p_ativa_total", 0),

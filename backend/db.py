@@ -223,6 +223,7 @@ def obter_historico(
     data_inicio: Optional[str] = None,
     data_fim: Optional[str] = None,
     limite: int = 1000,
+    pontos: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """
     Retorna registros filtrados por período.
@@ -231,6 +232,8 @@ def obter_historico(
         data_inicio: 'YYYY-MM-DD' ou 'YYYY-MM-DD HH:MM:SS' (inclusive)
         data_fim:    'YYYY-MM-DD' ou 'YYYY-MM-DD HH:MM:SS' (inclusive)
         limite:      máximo de registros (1–10 000)
+        pontos:      se informado, cobre o período inteiro com cerca desta
+                     quantidade de leituras, espaçadas por igual
     """
     query = "SELECT * FROM telemetria_solar WHERE 1=1"
     params: list = []
@@ -241,6 +244,16 @@ def obter_historico(
     if data_fim:
         query += " AND timestamp <= ?"
         params.append(data_fim)
+
+    if pontos:
+        conn = get_connection()
+        try:
+            total = conn.execute(query.replace("SELECT *", "SELECT COUNT(*)", 1), params).fetchone()[0]
+            passo = max(-(-total // pontos), 1)
+            rows = conn.execute(query + " AND id % ? = 0 ORDER BY timestamp", [*params, passo]).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
 
     # Pega as leituras mais recentes do período e devolve em ordem cronológica
     query += " ORDER BY timestamp DESC LIMIT ?"
