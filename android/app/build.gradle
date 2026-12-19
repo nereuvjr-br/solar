@@ -11,8 +11,8 @@ def arquivoChave = local.getProperty("chave.properties")
 if (arquivoChave) file(arquivoChave).withInputStream { chave.load(it) }
 
 // Aumente os dois a cada APK novo: o painel avisa quem estiver com versão menor
-def codigoVersao = 1
-def nomeVersao = "1.0"
+def codigoVersao = 2
+def nomeVersao = "1.0.1"
 
 android {
     namespace = "br.com.deyebridge.painel"
@@ -44,9 +44,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            // Sem encolher o código: o R8 removia partes das classes de navegador que o app usa e ele fechava ao abrir
+            minifyEnabled = false
+            shrinkResources = false
             if (arquivoChave) signingConfig = signingConfigs.release
         }
     }
