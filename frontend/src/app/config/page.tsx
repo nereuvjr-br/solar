@@ -504,10 +504,12 @@ function Configuracao() {
               </div>
               <ul className="text-xs text-slate-400 space-y-2">
                 {[
-                  { emoji: "🔴", label: "Falha crítica do inversor", desc: "status_code = 3 (fault)" },
-                  { emoji: "🌡️", label: "Temperatura elevada", desc: "temp_inversor > 75 °C" },
-                  { emoji: "⚡", label: "Sobrecorrente nas strings", desc: "i_pv1 ou i_pv2 > 15 A" },
-                  { emoji: "📡", label: "Perda de comunicação", desc: "inversor inacessível na rede" },
+                  { emoji: "🔴", label: "Falha crítica do inversor", desc: "o próprio inversor informa o defeito" },
+                  { emoji: "⛔", label: "Sol sem geração", desc: "15 minutos de sol firme e quase nada saindo" },
+                  { emoji: "📡", label: "Sem leituras", desc: "inversor ou coleta parados com sol firme" },
+                  { emoji: "🌡️", label: "Temperatura elevada", desc: "a partir de 65 °C; grave em 75 °C" },
+                  { emoji: "⚡", label: "Rede da rua fora do normal", desc: "tensão ou frequência fora da faixa" },
+                  { emoji: "☀️", label: "Sol desperdiçado", desc: "placas no limite da entrada, no máximo um por dia" },
                   { emoji: "📊", label: "Resumo diário", desc: "enviado automaticamente às 20h" },
                 ].map((a) => (
                   <li key={a.label} className="flex items-start gap-2">

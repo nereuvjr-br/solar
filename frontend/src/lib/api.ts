@@ -69,11 +69,6 @@ export const api = {
   diario:  (dias = 90) => get<{ dias: DiaGeracao[] }>(`/diario?dias=${dias}`),
   usina:   ()          => get<Usina>("/usina"),
   faturas: ()          => get<FaturasResumo>("/faturas"),
-  importarFatura: (arquivo: File) => {
-    const body = new FormData();
-    body.append("arquivo", arquivo);
-    return pedir<{ nova: boolean; referencia: string; cidade: string }>("/faturas", { method: "POST", body });
-  },
 
   // Alertas
   alerts: (params?: { apenas_nao_lidos?: boolean; apenas_ativos?: boolean; limite?: number }) => {

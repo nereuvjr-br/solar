@@ -12,6 +12,7 @@ const COBRANCAS = [
   { chave: "ajuste_gd_rs", nome: "Taxa dos fios",      cor: COR.geradora },
   { chave: "cip_rs",       nome: "Iluminação pública", cor: COR.sobra },
   { chave: "encargos_rs",  nome: "Juros e multa",      cor: COR.neutro },
+  { chave: "outros_rs",    nome: "Outras cobranças",   cor: COR.outras },
 ] as const;
 
 const margem = { top: 8, right: 8, left: -10, bottom: 0 };

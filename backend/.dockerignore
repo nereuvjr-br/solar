@@ -20,5 +20,9 @@ venv/
 # (são copiados via COPY scripts/ no Dockerfile quando necessário)
 scripts/diagnostics/
 
+# Testes automáticos: só no computador de desenvolvimento
+tests/
+pytest.ini
+
 # Arquivos de serviço systemd (não usados no Docker)
 *.service

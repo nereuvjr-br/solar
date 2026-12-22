@@ -2,16 +2,17 @@
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 
-import { SOL_ATE, SOL_DAS } from "./config";
-import { avisosDaLeitura, type Aviso } from "./alertas";
+import { avisosDaLeitura, juntarAvisos, type Aviso } from "./alertas";
 import { api, ondeEstou } from "./api";
-import { useDados, useLeitura } from "./dados";
+import { Clima } from "./Clima";
+import { useDados, useLeitura, useSemConexao } from "./dados";
+import { Energia } from "./Energia";
 import { diaCurto, hojeISO, mesCurto, num, reais } from "./formato";
-import { GraficoDias, GraficoHoje } from "./graficos";
-import type { Leitura } from "./tipos";
-import { COR, Cartao, Indicador, Selo, Tela, Texto, Vazio } from "./ui";
-
-const horaAgora = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+import { PalavrasDoInicio } from "./Glossario";
+import { Consulta, GraficoDias, GraficoHoje, Idade, usePuxar } from "./graficos";
+import { deDia, horaDe, solFirme, useSol, type Janela } from "./sol";
+import type { AvisoServidor, FaturasResumo, Leitura, Sol } from "./tipos";
+import { COR, Barra, Cartao, CopiaDe, Indicador, Selo, Tela, Texto, Vazio } from "./ui";
 
 function comparacao(w: number) {
   const ar = Math.floor(w / 1000);
@@ -33,62 +34,83 @@ export function AvisoCartao({ a }: { a: Aviso }) {
   );
 }
 
-/** Os avisos em vigor, calculados com a leitura mais recente (a tela Avisos usa o mesmo cálculo). */
-export function useAvisos(d: Leitura | null): Aviso[] {
-  const h = horaAgora();
-  const solFirme = h >= SOL_DAS && h <= SOL_ATE;
-  return useMemo(() => avisosDaLeitura(d, solFirme), [d, solFirme]);
+const NOITE_S = 18 * 3600; // nenhuma noite dura tanto: sem leitura há mais tempo que isto, algo parou, mesmo que agora esteja escuro
+
+/** Os avisos que o servidor tem em aberto. Sem cópia no telefone: os que estavam abertos outro dia não dizem nada sobre agora. */
+export const useAbertos = () => useDados(api.avisosAbertos, 60_000);
+
+/**
+ * Os avisos em vigor, iguais em todas as telas: os da leitura mais recente e os que o servidor tem em aberto. semNoticia = o telefone
+ * está sem falar com o servidor: a leitura velha não diz nada sobre a usina, então não há o que avisar.
+ */
+export function useAvisos(d: Leitura | null, semNoticia: boolean, abertos: AvisoServidor[] | undefined): Aviso[] {
+  const firme = solFirme(useSol().janela) || (d?.delta_s ?? 0) > NOITE_S;
+  return useMemo(() => (d && !semNoticia ? juntarAvisos(avisosDaLeitura(d, firme), abertos ?? [], d) : []), [d, firme, semNoticia, abertos]);
+}
+
+/** O servidor responde, mas o inversor parou de mandar leituras */
+const parou = (avisos: Aviso[], d: Leitura) =>
+  avisos.some((a) => a.gravidade === "critical" && (a.id === "stale" || (["offline", "sem_dados"].includes(a.id) && (d.delta_s ?? 0) > 120)));
+
+/** A frase grande do alto da tela: o que a usina está fazendo agora */
+function situacao({ d, semNoticia, avisos, janela, sol, inversorW }: { d: Leitura; semNoticia: boolean; avisos: Aviso[]; janela: Janela; sol: Sol | null; inversorW: number }) {
+  const w = d.p_ativa_total;
+  const amanha = `ao amanhecer${sol ? `, por volta das ${sol.nascer}` : ""}`;
+  if (semNoticia) return { ico: "📵", cor: COR.solar, titulo: "O telefone está sem notícias da usina", texto: "Os números desta tela são os últimos que chegaram. Isto é a conexão com o servidor: não quer dizer que a usina parou." };
+  if (parou(avisos, d)) return { ico: "📡", cor: COR.vermelho, titulo: "Sem notícias da usina", texto: "O painel não está recebendo dados do inversor. Veja o aviso abaixo." };
+  if (avisos.some((a) => a.id === "fault")) return { ico: "⛔", cor: COR.vermelho, titulo: "O inversor está com defeito", texto: "A usina precisa de atenção. Veja o aviso abaixo." };
+  const antiga = (d.delta_s ?? 0) > 900;
+  if (w > 100 && !antiga) {
+    const bem = w >= inversorW * 0.25;
+    return {
+      ico: bem ? "☀️" : "⛅", cor: COR.solar, potencia: true,
+      titulo: w >= inversorW * 0.6 ? "Gerando muita energia agora" : bem ? "Gerando bem agora" : "Gerando pouca energia agora",
+      texto: bem ? comparacao(w) : `${comparacao(w)} É normal com nuvens, no começo da manhã e no fim da tarde.`,
+    };
+  }
+  if (avisos.some((a) => a.gravidade === "critical")) return { ico: "⛔", cor: COR.vermelho, titulo: "A usina não está gerando", texto: "Ela precisa de atenção. Veja o aviso abaixo." };
+  if (solFirme(janela) && !antiga) return { ico: "🌧️", cor: COR.solar, titulo: "Quase sem geração agora", texto: "A esta hora isso só é normal com chuva forte. Se o céu está claro, veja se o disjuntor do solar está ligado e se há algum aviso no visor do inversor." };
+  if (!deDia(janela)) return { ico: "🌙", cor: COR.azul, titulo: "A usina está descansando", texto: `De noite não há geração, e isso é normal. Ela volta sozinha ${amanha}.` };
+  if (horaDe(new Date()) >= janela.firmeAte) return { ico: "🌇", cor: COR.suave, titulo: "O dia está acabando", texto: `O sol já está fraco para gerar. A usina volta sozinha ${amanha}.` };
+  return { ico: "⛅", cor: COR.suave, titulo: "Esperando o sol", texto: "Ainda não há sol suficiente para gerar. A usina começa sozinha." };
 }
 
 export function Inicio() {
-  const { d, conexao } = useLeitura();
+  const leitura = useLeitura();
+  const { d, conexao } = leitura;
+  const semNoticia = leitura.quando !== null;
   const hoje = hojeISO();
-  const hist = useDados(() => api.curva(hoje), 60_000);
-  const usina = useDados(api.usina, 300_000);
-  const diario = useDados(() => api.diario(30), 300_000);
-  const faturas = useDados(api.faturas, 600_000);
-  const avisos = useAvisos(d);
+  const hist = useDados(() => api.curva(hoje, 500), 60_000, `curva-${hoje}`);
+  const usina = useDados(api.usina, 300_000, "usina");
+  const diario = useDados(() => api.diario(30), 300_000, "diario-30");
+  const faturas = useDados(api.faturas, 600_000, "faturas");
+  const { sol, janela } = useSol();
+  const abertos = useAbertos();
+  const avisos = useAvisos(d, semNoticia, abertos.dados?.alertas);
+  const puxar = usePuxar(leitura.recarregar, abertos.recarregar, hist.recarregar, usina.recarregar, diario.recarregar, faturas.recarregar);
+  const semRede = useSemConexao(); // sem o tempo real, a leitura ainda chega a cada 30 s: só é "Sem conexão" quando nem ela vem
+  const selo = semNoticia || semRede ? <Selo texto="Sem conexão" cor={COR.vermelho} />
+    : conexao === "ao vivo" ? <Selo texto="Ao vivo" cor={COR.verde} /> : <Selo texto="Conectando" cor={COR.solar} />;
 
-  const recarregar = () => { void hist.recarregar(); void usina.recarregar(); void diario.recarregar(); void faturas.recarregar(); };
-  const selo = <Selo texto={conexao === "ao vivo" ? "Ao vivo" : conexao === "conectando" ? "Conectando" : "Sem conexão"} cor={conexao === "ao vivo" ? COR.verde : conexao === "conectando" ? COR.solar : COR.vermelho} />;
+  if (!d) return <Tela titulo="Sua energia solar" direita={selo} {...puxar}><Vazio>{leitura.erro ?? "Carregando…"}</Vazio></Tela>;
 
-  if (!d) {
-    return <Tela titulo="Sua energia solar" direita={selo} aoAtualizar={recarregar}><Vazio>Carregando…</Vazio></Tela>;
-  }
-
+  // Sem leitura de hoje, de madrugada a geração é zero; se as leituras pararam de chegar, não dá para saber
   const leituraDeHoje = d.timestamp.slice(0, 10) === hoje;
-  const geradoHoje = leituraDeHoje ? d.e_dia : 0;
-  const previsto = usina.dados?.previsto_dia_kwh;
-  const pct = previsto ? (geradoHoje / previsto) * 100 : null;
-  const porKwh = faturas.dados?.economia_por_kwh;
-  const inversorW = usina.dados?.inversor_w ?? 10_000;
-  const h = horaAgora();
-  const nowSolar = h >= SOL_DAS && h <= SOL_ATE + 0.5;
-  const w = d.p_ativa_total;
-  const gerando = w > 100;
-  const semDados = avisos.some((a) => a.id === "stale" && a.gravidade === "critical");
-  const antiga = (d.delta_s ?? 0) > 900;
-
-  const s = semDados ? { ico: "📡", cor: COR.vermelho, titulo: "Sem notícias da usina", texto: "O painel não está recebendo dados do inversor. Veja o aviso abaixo." }
-    : d.status_code === 3 ? { ico: "⛔", cor: COR.vermelho, titulo: "O inversor está com defeito", texto: "A usina precisa de atenção. Veja o aviso abaixo." }
-    : gerando && !antiga ? {
-        ico: w >= inversorW * 0.25 ? "☀️" : "⛅", cor: COR.solar,
-        titulo: w >= inversorW * 0.6 ? "Gerando muita energia agora" : w >= inversorW * 0.25 ? "Gerando bem agora" : "Gerando pouca energia agora",
-        texto: w >= inversorW * 0.25 ? comparacao(w) : `${comparacao(w)} É normal com nuvens, no começo da manhã e no fim da tarde.`,
-      }
-    : nowSolar ? { ico: "⛅", cor: COR.suave, titulo: "Esperando o sol", texto: "Ainda não há sol suficiente para gerar. A usina começa sozinha." }
-    : { ico: "🌙", cor: COR.azul, titulo: "A usina está descansando", texto: "De noite não há geração, e isso é normal. Ela volta sozinha ao amanhecer." };
-  const mostraPotencia = gerando && !semDados && !antiga;
-
-  const ultimas = (faturas.dados?.unidades ?? [])
-    .map((u) => faturas.dados!.faturas.filter((x) => x.uc === u.uc).at(-1))
-    .filter((x) => x != null);
+  const semDados = semNoticia || parou(avisos, d);
+  const geradoHoje = leituraDeHoje ? d.e_dia : semDados ? null : 0;
+  const u = usina.dados, f = faturas.dados, meses = f?.totais.meses ?? [];
+  const previsto = u?.previsto_dia_kwh;
+  const pct = previsto && geradoHoje !== null ? (geradoHoje / previsto) * 100 : null;
+  const porKwh = f?.economia_por_kwh;
+  const s = situacao({ d, semNoticia, avisos, janela, sol, inversorW: u?.inversor_w ?? 10_000 });
+  const porSol = sol && horaDe(new Date()) < janela.por ? ` O sol se põe às ${sol.por}.` : "";
 
   return (
-    <Tela titulo="Sua energia solar" direita={selo} aoAtualizar={recarregar}>
+    <Tela titulo="Sua energia solar" direita={selo} {...puxar}>
       <Text style={{ color: COR.suave, fontSize: 13, marginTop: -8 }}>
-        Atualizado {leituraDeHoje ? "hoje" : `em ${diaCurto(d.timestamp)}`} às {d.timestamp.slice(11, 16)} · {ondeEstou() === "casa" ? "rede de casa" : "internet"}
+        Última leitura {leituraDeHoje ? "hoje" : `em ${diaCurto(d.timestamp)}`} às {d.timestamp.slice(11, 16)} · {ondeEstou() === "casa" ? "rede de casa" : "internet"}
       </Text>
+      <CopiaDe quando={leitura.quando} erro={leitura.erro} />
 
       <Cartao>
         <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
@@ -97,73 +119,88 @@ export function Inicio() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>{s.titulo}</Text>
-            {mostraPotencia ? <Text style={{ color: COR.solar, fontSize: 38, fontWeight: "700" }}>{num(w / 1000, 1)}<Text style={{ fontSize: 16, color: COR.suave, fontWeight: "400" }}> kW</Text></Text> : null}
+            {s.potencia ? <Text style={{ color: COR.solar, fontSize: 38, fontWeight: "700" }}>{num(d.p_ativa_total / 1000, 1)}<Text style={{ fontSize: 16, color: COR.suave, fontWeight: "400" }}> kW</Text></Text> : null}
           </View>
         </View>
         <Texto suave>{s.texto}</Texto>
+        <View style={{ marginTop: 8 }}><Energia gerando={!!s.potencia} /></View>
       </Cartao>
 
       {avisos.map((a) => <AvisoCartao key={a.id} a={a} />)}
 
-      <Indicador rotulo="Energia gerada hoje" valor={num(geradoHoje, 1)} unidade="kWh" pct={pct}>
-        {pct != null ? <Texto pequeno suave>{num(pct)}% do esperado para um dia inteiro.</Texto> : null}
-        {porKwh ? <Texto pequeno suave>Vale cerca de {reais(geradoHoje * porKwh)} na conta de luz.</Texto> : null}
+      <Indicador rotulo={semDados && leituraDeHoje ? "Energia gerada hoje, até a última leitura" : "Energia gerada hoje"} valor={num(geradoHoje, 1)} unidade="kWh" pct={pct}>
+        {pct != null ? <Texto pequeno suave>{num(pct)}% do esperado para um dia inteiro.{porSol}</Texto> : null}
+        {geradoHoje === null ? <Texto pequeno suave>Hoje ainda não chegou nenhuma leitura.</Texto> : null}
+        {porKwh && geradoHoje !== null ? <Texto pequeno suave>Vale cerca de {reais(geradoHoje * porKwh)} na conta de luz.</Texto> : null}
       </Indicador>
-      <Indicador rotulo="Energia gerada neste mês" valor={num(usina.dados?.mes.kwh)} unidade="kWh"
-        pct={usina.dados?.mes.previsto_kwh ? (usina.dados.mes.kwh / usina.dados.mes.previsto_kwh) * 100 : null}>
-        {usina.dados ? <Texto pequeno suave>O esperado até o fim de hoje é {num(usina.dados.mes.previsto_kwh)} kWh.</Texto> : null}
+      <Indicador rotulo="Energia gerada neste mês" valor={num(u?.mes.kwh)} unidade="kWh" pct={u?.mes.previsto_kwh ? (u.mes.kwh / u.mes.previsto_kwh) * 100 : null}>
+        {u?.mes.desde ? <Texto pequeno suave>O esperado até o fim de hoje é {num(u.mes.previsto_kwh)} kWh.{u.mes.desde.endsWith("-01") ? "" : ` Contando desde ${diaCurto(u.mes.desde)}, quando o painel começou a medir.`}</Texto> : null}
+        <Idade q={usina} />
       </Indicador>
-      <Indicador rotulo="Dinheiro economizado" cor={COR.verde}
-        valor={faturas.dados?.faturas.length ? reais(faturas.dados.totais.economia_rs) : "–"}>
-        {faturas.dados?.faturas.length
-          ? <Texto pequeno suave>Somando as contas de {mesCurto(faturas.dados.totais.meses[0])} a {mesCurto(faturas.dados.totais.meses.at(-1)!)}.</Texto>
-          : <Texto pequeno suave>Importe as contas de luz no painel para calcular.</Texto>}
+      <Indicador rotulo="Dinheiro economizado" cor={COR.verde} valor={f && meses.length ? reais(f.totais.economia_rs) : "–"}>
+        {f ? <Texto pequeno suave>{meses.length > 1 ? `Somando as contas de ${mesCurto(meses[0])} a ${mesCurto(meses.at(-1)!)}.` : meses.length ? `Contando ${f.faturas.filter((x) => x.referencia === meses[0]).length > 1 ? "as contas" : "a conta"} de ${mesCurto(meses[0])}.` : "Adicione as contas de luz na aba Contas para calcular."}</Texto> : null}
+        <Idade q={faturas} />
       </Indicador>
+
+      <Clima />
 
       <Cartao titulo="Geração ao longo do dia de hoje" nota="Quanto mais alta a curva, mais energia as placas produziam naquela hora (kW). Quedas rápidas costumam ser nuvens.">
-        <GraficoHoje dados={hist.dados?.data ?? []} />
+        <Consulta q={hist} vazio={(h) => (h.data.length ? null : horaDe(new Date()) >= janela.firmeDas ? "Nenhuma leitura hoje ainda." : "A curva aparece quando o sol nascer.")}>{(h) => <GraficoHoje dados={h.data} />}</Consulta>
       </Cartao>
 
-      <Cartao titulo="Geração dia a dia" nota={previsto ? `Cada barra é um dia (kWh). A linha tracejada é o esperado: ${num(previsto)} kWh por dia.` : "Cada barra é um dia (kWh)."}>
-        <GraficoDias dias={diario.dados?.dias ?? []} previsto={previsto} />
+      <Cartao titulo="Geração dia a dia" nota={previsto ? `Cada barra é um dia (kWh). A linha tracejada é o esperado: ${num(previsto)} kWh por dia, em média.` : "Cada barra é um dia (kWh)."}>
+        <Consulta q={diario}>{(x) => <GraficoDias dias={x.dias} previsto={previsto} />}</Consulta>
       </Cartao>
 
-      <Saude d={d} avisos={avisos} />
+      <Saude d={d} avisos={avisos} semNoticia={semNoticia} conferiu={abertos.dados !== null} />
 
       <Cartao titulo="Últimas contas de luz" nota="Quanto veio e quanto viria sem a energia solar.">
-        {ultimas.length === 0 ? <Vazio>Nenhuma conta importada ainda.</Vazio> : ultimas.map((c) => {
-          const sem = c.valor_total + c.economia_rs;
-          return (
-            <View key={c.uc} style={{ gap: 4, marginTop: 6 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <Texto>{c.cidade}, {mesCurto(c.referencia)}</Texto>
-                <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>{reais(c.valor_total)}</Text>
-              </View>
-              <Texto pequeno suave>Sem o solar viria perto de {reais(sem)}. <Text style={{ color: COR.verde }}>Você economizou {reais(c.economia_rs)}.</Text></Texto>
-            </View>
-          );
-        })}
+        <Consulta q={faturas} vazio={(x) => (x.faturas.length ? null : "Nenhuma conta ainda. Adicione na aba Contas.")}>{(x) => <UltimasContas f={x} />}</Consulta>
       </Cartao>
+
+      <PalavrasDoInicio />
     </Tela>
   );
 }
 
-function Saude({ d, avisos }: { d: Leitura; avisos: Aviso[] }) {
-  const tem = (...ids: string[]) => avisos.find((a) => ids.some((id) => a.id.startsWith(id)));
+function UltimasContas({ f }: { f: FaturasResumo }) {
+  return f.unidades.map((u) => f.faturas.filter((x) => x.uc === u.uc).at(-1)).filter((c) => c != null).map((c) => {
+    const sem = c.valor_total + c.economia_rs;
+    return (
+      <View key={c.uc} style={{ gap: 4, marginTop: 6 }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
+          <Texto>{c.cidade}, {mesCurto(c.referencia)}</Texto>
+          <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>{reais(c.valor_total)}</Text>
+        </View>
+        <Barra pct={sem > 0 ? (c.valor_total / sem) * 100 : null} cor={COR.cinza} />
+        <Texto pequeno suave>Sem o solar viria perto de {reais(sem)}. <Text style={{ color: COR.verde }}>Você economizou {reais(c.economia_rs)}.</Text></Texto>
+        {c.pago_cheio_kwh > 0 ? <Texto pequeno cor={COR.solar}>Os créditos não cobriram tudo: {num(c.pago_cheio_kwh)} kWh foram pagos a preço cheio.</Texto> : null}
+      </View>
+    );
+  });
+}
+
+/** conferiu = os avisos em aberto no servidor já chegaram */
+function Saude({ d, avisos, semNoticia, conferiu }: { d: Leitura; avisos: Aviso[]; semNoticia: boolean; conferiu: boolean }) {
   const antiga = (d.delta_s ?? 0) > 900;
-  const semDados = tem("stale")?.gravidade === "critical";
+  const semDados = semNoticia || parou(avisos, d);
   const ok = (t: string, soGerando = false) => semDados ? "Sem informação" : soGerando && (antiga || d.p_ativa_total <= 100) ? "Conferida só durante a geração" : t;
-  const itens = [
-    { nome: "Comunicação com o inversor", ok: antiga ? "Em pausa até o amanhecer" : "Funcionando", aviso: tem("stale") },
-    { nome: "Funcionamento do inversor", ok: ok("Sem defeitos"), aviso: tem("fault", "pf_low") },
-    { nome: "Temperatura do inversor", ok: ok(antiga ? "Normal" : `Normal (${num(d.temp_inversor)} °C)`), aviso: tem("temp") },
-    { nome: "Energia da rua", ok: ok("Normal", true), aviso: tem("v_grid", "freq") },
-    { nome: "Ligação das placas", ok: ok("Normal", true), aviso: tem("mppt", "string", "i_pv") },
+  const partes = [
+    { nome: "Comunicação com o inversor", ok: semNoticia ? "Sem informação" : antiga ? "Em pausa até o amanhecer" : "Funcionando", ids: ["stale", "offline", "sem_dados"] },
+    { nome: "Funcionamento do inversor", ok: ok("Sem defeitos"), ids: ["fault", "sem_producao", "pf_low"] },
+    { nome: "Temperatura do inversor", ok: ok(antiga ? "Normal" : `Normal (${num(d.temp_inversor)} °C)`), ids: ["temp"] },
+    { nome: "Energia da rua", ok: ok("Normal", true), ids: ["v_grid", "freq"] },
+    { nome: "Ligação das placas", ok: ok("Normal", true), ids: ["mppt", "string", "i_pv"] },
+  ];
+  const eDe = (a: Aviso, p: { ids: string[] }) => p.ids.some((id) => a.id.startsWith(id));
+  const itens: { nome: string; ok: string; aviso?: Aviso }[] = [
+    ...partes.map((p) => ({ nome: p.nome, ok: p.ok, aviso: avisos.find((a) => eDe(a, p)) })),
+    ...avisos.filter((a) => !partes.some((p) => eDe(a, p))).map((a) => ({ nome: a.titulo, ok: "", aviso: a })), // o do servidor sem espaço, por exemplo
   ];
   const ruins = itens.filter((i) => i.aviso).length;
   const grave = itens.some((i) => i.aviso?.gravidade === "critical");
   return (
-    <Cartao titulo="Está tudo bem com o sistema?" nota={grave ? "Não. Há um problema que precisa de ação." : ruins === 0 ? "Sim, nada precisa da sua atenção agora." : ruins === 1 ? "Quase tudo. Há 1 ponto para conferir." : `Há ${ruins} pontos para conferir.`}>
+    <Cartao titulo="Está tudo bem com o sistema?" nota={semNoticia ? "Não dá para saber agora: o telefone está sem falar com o servidor." : grave ? "Não. Há um problema que precisa de ação." : ruins === 0 && !conferiu ? "Conferindo os avisos do servidor…" : ruins === 0 ? "Sim, nada precisa da sua atenção agora." : ruins === 1 ? "Quase tudo. Há 1 ponto para conferir." : `Há ${ruins} pontos para conferir.`}>
       {itens.map((i) => {
         const critico = i.aviso?.gravidade === "critical";
         return (

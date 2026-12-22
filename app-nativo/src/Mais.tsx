@@ -4,12 +4,13 @@ import { Pressable, Text, View } from "react-native";
 import type { Eu } from "./tipos";
 import { COR, Cartao, Tela } from "./ui";
 
-export type Sub = "historico" | "usina" | "logs" | "usuarios" | "config" | "conta";
+export type Sub = "historico" | "usina" | "celular" | "logs" | "usuarios" | "config" | "conta";
 
 export function Mais({ eu, nova, abrir }: { eu: Eu; nova: boolean; abrir: (s: Sub) => void }) {
   const itens: { id: Sub; icone: string; nome: string; texto: string; so?: "master" }[] = [
     { id: "historico", icone: "📈", nome: "Histórico", texto: "Gráficos por dia ou por período" },
     { id: "usina", icone: "🏭", nome: "Usina", texto: "Desempenho, diagnóstico e simulador de placas" },
+    { id: "celular", icone: "📱", nome: "Avisos no celular", texto: "Como e quando este telefone avisa" },
     { id: "logs", icone: "🧾", nome: "Logs", texto: "O registro do sistema" },
     { id: "usuarios", icone: "👥", nome: "Usuários", texto: "Quem tem acesso e os PINs", so: "master" },
     { id: "config", icone: "🔧", nome: "Configuração", texto: "Inversor, coleta e notificações", so: "master" },

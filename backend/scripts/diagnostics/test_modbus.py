@@ -4,6 +4,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import time
 from pysolarmanv5 import PySolarmanV5
 
+__test__ = False  # fala com o inversor de verdade: o pytest não pode rodar
+
 def test():
     ip = "192.168.3.7"
     sn = 2918759510

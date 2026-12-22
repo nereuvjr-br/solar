@@ -69,10 +69,6 @@ INTERVALO_NORMAL_S  = _int("INTERVALO_NORMAL_S",  2)
 INTERVALO_BANCO_S   = _int("INTERVALO_BANCO_S",   10)
 INTERVALO_NOTURNO_S = _int("INTERVALO_NOTURNO_S", 300)
 MARGEM_SOLAR_MIN    = _int("MARGEM_SOLAR_MIN",     30)
-MAX_TENTATIVAS_SOCKET = _int("MAX_TENTATIVAS_SOCKET", 3)
-
-HORA_INICIO_SOLAR_FALLBACK = _int("HORA_INICIO_SOLAR_FALLBACK", 5)
-HORA_FIM_SOLAR_FALLBACK    = _int("HORA_FIM_SOLAR_FALLBACK",    21)
 
 # ─── Banco de Dados ───────────────────────────────────────────────────────────
 DB_PATH = _str("DB_PATH", "solar.db")
@@ -80,6 +76,8 @@ DB_PATH = _str("DB_PATH", "solar.db")
 # ─── API ──────────────────────────────────────────────────────────────────────
 API_HOST = _str("API_HOST", "0.0.0.0")
 API_PORT = _int("API_PORT", 8000)
+# A API confere se as leituras continuam chegando e se há espaço em disco (desligado nos testes)
+VIGIA_ENABLED = _bool("VIGIA_ENABLED", True)
 
 # ─── WebSocket Client (RPi → Nuvem) ───────────────────────────────────────────
 WS_SERVER_URL   = _str ("WS_SERVER_URL",   "ws://ws_server:8765/ws/device")

@@ -13,11 +13,15 @@ Endpoints v1:
 
 import logging
 import asyncio
+import os
+import shutil
+import threading
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
 import websockets
-from fastapi import FastAPI, Query, HTTPException, Body, Depends, File, Request, Response, UploadFile
+from fastapi import FastAPI, Query, HTTPException, Body, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pysolarmanv5 import PySolarmanV5
@@ -26,6 +30,8 @@ import db
 import config
 import faturas
 import log_manager
+import sol
+import telegram_notifier as tg
 import usina
 import usuarios
 from config import API_HOST, API_PORT
@@ -108,7 +114,88 @@ def on_startup() -> None:
     except Exception as e:
         logger.error("Falha ao restaurar configurações do banco: %s", str(e))
 
+    _iniciar_vigia()
     logger.info("API v2 iniciada — banco verificado.")
+
+
+# ─── Vigia ────────────────────────────────────────────────────────────────────
+# Quem cria os avisos é o coletor; se ele parar, só a API percebe que as leituras não chegam mais.
+
+SEM_DADOS = timedelta(minutes=15)
+_vigia: Optional[threading.Thread] = None
+
+
+def _conferir_dados(desde: datetime) -> None:
+    """Abre o aviso "sem_dados" quando não chega leitura com sol firme e encerra quando ela volta."""
+    agora = datetime.now()
+    ultimo = db.obter_ultimo_registro()
+    lido = datetime.fromisoformat(ultimo["timestamp"]) if ultimo else None
+    abertos = db.alertas_ativos()
+
+    if lido and agora - lido < SEM_DADOS:
+        if "sem_dados" in abertos:
+            tg.resolve_if_active("sem_dados", "O painel voltou a receber dados")
+        return
+    if "offline" in abertos:  # o coletor está vivo e já avisou
+        if "sem_dados" in abertos:
+            tg.resolve_if_active("sem_dados", "", avisar=False)
+        return
+
+    # A contagem começa com o sol firme (ou quando a API liga): a noite sem leitura é normal,
+    # e assim o coletor, que avisa em 5 minutos, sempre fala primeiro
+    das, ate = sol.firme(agora.date())
+    if das <= agora < ate and agora - max(das, desde, lido or das) >= SEM_DADOS:
+        aberto = "sem_dados" in abertos
+        tg.send_if_needed(
+            "sem_dados", "critical", "O painel parou de receber dados do inversor",
+            "Faz mais de 15 minutos que não chega nenhuma leitura. A usina pode continuar gerando, mas não conseguimos "
+            "ver. Se não voltar sozinho, reinicie o servidor do painel."
+            + (f"\nÚltima leitura: {lido:%d/%m às %H:%M}" if lido else ""),
+            cooldown_s=12 * 3600 if aberto else None, continua=aberto,
+        )
+
+
+def _conferir_disco() -> None:
+    """Pouco espaço em disco: um aviso por dia, no máximo. Com o disco cheio, leituras e avisos param juntos."""
+    agora = datetime.now()
+    uso = shutil.disk_usage(os.path.dirname(os.path.abspath(db.DB_PATH)))
+    livre_gb, livre_pct = uso.free / 1024**3, uso.free / uso.total * 100
+    aberto = "disco_cheio" in db.alertas_ativos()
+
+    if livre_gb >= 5 and livre_pct >= 10:
+        if aberto and livre_gb >= 6 and livre_pct >= 12:
+            tg.resolve_if_active("disco_cheio", "O servidor voltou a ter espaço em disco")
+    elif 8 <= agora.hour < 20 and (aberto or not db.alerta_no_dia("disco_cheio", agora.date())):
+        tg.send_if_needed(
+            "disco_cheio", "warning", "O servidor está ficando sem espaço",
+            "Se o disco encher, o painel para de guardar leituras e de avisar problemas. Apague arquivos que não usa mais "
+            "no servidor.\nLivre: " + f"{livre_gb:.1f} GB ({livre_pct:.0f}%)".replace(".", ","),
+            cooldown_s=20 * 3600, continua=aberto,
+        )
+
+
+def _vigiar() -> None:
+    desde, voltas = datetime.now(), 0
+    while True:
+        time.sleep(60)
+        tg.mandar_voltas()
+        try:
+            _conferir_dados(desde)
+        except Exception as e:
+            logger.error("Vigia (leituras): %s: %r", type(e).__name__, e)
+        try:
+            if voltas % 60 == 0:  # de hora em hora
+                _conferir_disco()
+        except Exception as e:
+            logger.error("Vigia (disco): %s: %r", type(e).__name__, e)
+        voltas += 1
+
+
+def _iniciar_vigia() -> None:
+    global _vigia
+    if config.VIGIA_ENABLED and not (_vigia and _vigia.is_alive()):
+        _vigia = threading.Thread(target=_vigiar, name="vigia", daemon=True)
+        _vigia.start()
 
 
 # ─── Endpoints v1 ─────────────────────────────────────────────────────────────
@@ -371,6 +458,19 @@ def ping():
     return {"status": "online", "server_time": datetime.now().isoformat()}
 
 
+@app.get("/v1/sol", summary="Nascer, pôr do sol e horário de sol firme", tags=["Sistema"])
+def get_sol() -> dict:
+    """Calculado no servidor, sem internet. Com sol firme a usina tem de estar gerando; fora dele o silêncio é normal."""
+    hoje = datetime.now().date()
+    (nascer, por), (das, ate) = sol.horarios(hoje), sol.firme(hoje)
+    return {
+        "dia": hoje.isoformat(),
+        "nascer": f"{nascer:%H:%M}", "por": f"{por:%H:%M}",
+        "firme_das": f"{das:%H:%M}", "firme_ate": f"{ate:%H:%M}",
+        "latitude": round(config.LATITUDE, 1), "longitude": round(config.LONGITUDE, 1),
+    }
+
+
 # ─── Usina e faturas ──────────────────────────────────────────────────────────
 
 @app.get("/v1/diario", summary="Geração por dia", tags=["Usina"])
@@ -400,17 +500,29 @@ TAMANHO_MAX_PDF = 10 * 1024 * 1024
     summary="Importa uma fatura da Energisa (PDF)",
     tags=["Faturas"],
 )
-def importar_fatura(arquivo: UploadFile = File(...)) -> dict:
-    """Lê o PDF em memória e guarda só os números; o arquivo não é armazenado."""
+def importar_fatura(
+    arquivo: Optional[UploadFile] = File(default=None, description="PDF da conta"),
+    senha: Optional[str] = Form(default=None, description="Senha do PDF, se ele tiver"),
+    salvar: str = Form(default="true", description='"false" só lê e devolve os números, sem gravar'),
+) -> dict:
+    """Lê o PDF em memória e guarda só os números; o arquivo e a senha não são armazenados."""
+    if arquivo is None:
+        raise HTTPException(status_code=422, detail="Nenhum arquivo foi enviado.")
     conteudo = arquivo.file.read(TAMANHO_MAX_PDF + 1)
     if len(conteudo) > TAMANHO_MAX_PDF:
-        raise HTTPException(status_code=413, detail="PDF maior que 10 MB.")
+        raise HTTPException(status_code=413, detail="Conta não importada: o PDF é maior que 10 MB.")
     try:
-        f = faturas.ler_pdf(conteudo)
+        f = faturas.ler_pdf(conteudo, (senha or "").strip() or None)
     except faturas.FaturaInvalida as e:
-        raise HTTPException(status_code=422, detail=f"Fatura não importada: {e}.")
-    nova = faturas.salvar(f)
-    return {"nova": nova, "referencia": f["referencia"], "cidade": f["cidade"]}
+        protegida = isinstance(e, faturas.FaturaProtegida)
+        raise HTTPException(status_code=423 if protegida else 422, detail=f"Conta não importada: {e}.")
+    salva = salvar.strip().lower() not in ("false", "0")
+    situacao = faturas.situacao(f)
+    if salva:
+        faturas.salvar(f)
+    return {"salva": salva, **situacao, **{k: f[k] for k in (
+        "uc", "cidade", "papel", "referencia", "vencimento", "valor_total", "consumo_kwh",
+        "compensado_kwh", "injetado_kwh", "saldo_kwh", "avisos")}}
 
 
 @app.delete(
@@ -617,9 +729,6 @@ def post_config(payload: ConfigPayload) -> dict:
                 logger.error("Erro ao persistir config %s: %s", json_key, str(e))
 
     return {"updated": changed, "config": _current_config()}
-
-
-import telegram_notifier as tg
 
 
 @app.post(
@@ -870,6 +979,9 @@ async def test_ws(payload: ConfigPayload) -> dict:
 
 # ─── Alertas ──────────────────────────────────────────────────────────────────
 
+_MAIOR_ID = 2**63 - 1  # o maior número que o SQLite guarda
+
+
 @app.get(
     "/v1/alertas",
     summary="Lista alertas registrados",
@@ -879,15 +991,36 @@ def listar_alertas(
     apenas_nao_lidos: bool = Query(False, description="Retorna apenas alertas não lidos"),
     apenas_ativos: bool = Query(False, description="Retorna apenas alertas não resolvidos"),
     limite: int = Query(100, ge=1, le=500, description="Máximo de registros"),
+    depois_de: Optional[int] = Query(
+        None, ge=0, le=_MAIOR_ID,
+        description="Só os de id maior que este, do menor para o maior, inclusive resolvidos e lidos",
+    ),
+    ids: Optional[str] = Query(None, max_length=1000, description="Só estes ids, separados por vírgula (até 50)"),
 ) -> dict:
+    """`banco_id` e `maior_id` permitem ao celular perceber que o banco foi recriado ou restaurado."""
+    lista = None
+    if ids is not None:
+        try:
+            lista = sorted({int(i) for i in ids.split(",") if i.strip()})
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Os ids dos avisos precisam ser números separados por vírgula.")
+        if len(lista) > 50:
+            raise HTTPException(status_code=422, detail="Peça no máximo 50 avisos por vez.")
+        if any(not 0 <= i <= _MAIOR_ID for i in lista):
+            raise HTTPException(status_code=422, detail="Um dos ids pedidos não é um número de aviso válido.")
+        limite = 50
     try:
+        # Antes da lista: um aviso criado no meio não pode aparecer em maior_id sem estar na lista
+        situacao = db.situacao_alertas()
         alertas = db.obter_alertas(
             apenas_nao_lidos=apenas_nao_lidos,
             apenas_ativos=apenas_ativos,
             limite=limite,
+            depois_de=depois_de,
+            ids=lista,
         )
         total_nao_lidos = db.contar_nao_lidos()
-        return {"alertas": alertas, "total_nao_lidos": total_nao_lidos}
+        return {"alertas": alertas, "total_nao_lidos": total_nao_lidos, **situacao}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro no banco: {str(e)}")
 

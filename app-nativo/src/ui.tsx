@@ -1,6 +1,6 @@
 // Peças visuais do aplicativo: cores, cartões, indicadores e a moldura das telas.
-import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
+import { useState, type ReactNode, type Ref } from "react";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View, type ScrollViewInstance, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { useMargens } from "./margens";
 
 export const COR = {
@@ -8,12 +8,15 @@ export const COR = {
   solar: "#f59e0b", verde: "#34d399", vermelho: "#f87171", azul: "#38bdf8", cinza: "#cbd5e1",
 };
 
-export function Tela({ titulo, direita, children, aoAtualizar, atualizando }: {
-  titulo: string; direita?: ReactNode; children: ReactNode; aoAtualizar?: () => void; atualizando?: boolean;
+/** `rolagem` dá acesso ao ScrollView, para rolar até um item */
+export function Tela({ titulo, direita, children, aoAtualizar, atualizando, rolagem }: {
+  titulo: string; direita?: ReactNode; children: ReactNode; aoAtualizar?: () => void; atualizando?: boolean; rolagem?: Ref<ScrollViewInstance>;
 }) {
   const { top } = useMargens();
   return (
     <ScrollView
+      ref={rolagem}
+      keyboardShouldPersistTaps="handled" // com o teclado aberto, o primeiro toque num botão já vale
       style={{ flex: 1, backgroundColor: COR.fundo }}
       contentContainerStyle={{ paddingTop: top + 12, paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       refreshControl={aoAtualizar ? <RefreshControl refreshing={!!atualizando} onRefresh={aoAtualizar} tintColor={COR.solar} /> : undefined}
@@ -105,7 +108,7 @@ export function Chave({ rotulo, valor, aoMudar }: { rotulo: string; valor: boole
 /** Uma fileira de opções para escolher uma (períodos, filtros) */
 export function Opcoes<T extends string | number>({ valor, opcoes, aoMudar }: { valor: T; opcoes: [T, string][]; aoMudar: (v: T) => void }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
       {opcoes.map(([v, nome]) => (
         <Pressable key={String(v)} onPress={() => aoMudar(v)} style={{
           borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7,
@@ -147,6 +150,58 @@ export const Vazio = ({ children }: { children: ReactNode }) => (
   <View style={{ paddingVertical: 24, alignItems: "center" }}>
     <Text style={{ color: COR.suave, fontSize: 14, textAlign: "center" }}>{children}</Text>
   </View>
+);
+
+/** Diz que os dados da tela são antigos, com a hora deles e o motivo. Não aparece quando `quando` é null (useDados, useLeitura). */
+export const CopiaDe = ({ quando, erro }: { quando: string | null; erro?: string | null }) => quando ? (
+  <View style={{ backgroundColor: COR.solar + "1a", borderColor: COR.solar, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}>
+    <Text style={{ color: COR.solar, fontSize: 13, fontWeight: "700" }}>Dados de {quando}</Text>
+    <Text style={{ color: COR.suave, fontSize: 12, lineHeight: 17 }}>{erro ?? "O telefone está sem notícias do servidor desde então."}</Text>
+  </View>
+) : null;
+
+/** Faixa no alto do aplicativo: um recado curto que pode ser tocado. `botao` é o texto do que o toque faz. */
+export function Faixa({ texto, botao, aoTocar, ocupada, tom = "aviso" }: {
+  texto: string; botao?: string; aoTocar?: () => void; ocupada?: boolean; tom?: "aviso" | "problema";
+}) {
+  const cor = tom === "aviso" ? "#000" : "#fff";
+  return (
+    <Pressable onPress={aoTocar} disabled={ocupada || !aoTocar} style={{
+      backgroundColor: tom === "aviso" ? COR.solar : "#7f1d1d", paddingVertical: 10, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 12,
+    }}>
+      <Text style={{ color: cor, fontWeight: "700", fontSize: 13, lineHeight: 18, flexShrink: 1, textAlign: "center" }}>{texto}</Text>
+      {ocupada ? <ActivityIndicator color={cor} size="small" /> : botao ? <Text style={{ color: cor, fontWeight: "700", fontSize: 13, textDecorationLine: "underline" }}>{botao}</Text> : null}
+    </Pressable>
+  );
+}
+
+/** Um cartão que abre e fecha ao tocar no título. `resumo` aparece embaixo do título mesmo fechado. */
+export function Recolhido({ titulo, resumo, aberto = false, children }: { titulo: string; resumo?: ReactNode; aberto?: boolean; children: ReactNode }) {
+  const [abre, setAbre] = useState(aberto);
+  return (
+    <View style={s.cartao}>
+      <Pressable onPress={() => setAbre(!abre)} accessibilityRole="button" accessibilityState={{ expanded: abre }} hitSlop={8} style={{ gap: 6 }}>
+        <View style={s.cabeca}>
+          <Text style={[s.cartaoTitulo, { flexShrink: 1 }]}>{titulo}</Text>
+          <Text style={{ color: COR.solar, fontSize: 18, fontWeight: "700" }}>{abre ? "−" : "+"}</Text>
+        </View>
+        {resumo}
+      </Pressable>
+      {abre ? children : null}
+    </View>
+  );
+}
+
+/** "O que significam essas palavras?": pares palavra e explicação, fechado até tocar */
+export const Glossario = ({ palavras }: { palavras: [string, string][] }) => (
+  <Recolhido titulo="O que significam essas palavras?">
+    {palavras.map(([p, texto]) => (
+      <View key={p} style={{ gap: 2, paddingTop: 6 }}>
+        <Text style={{ color: COR.texto, fontSize: 14, fontWeight: "700" }}>{p}</Text>
+        <Texto pequeno suave>{texto}</Texto>
+      </View>
+    ))}
+  </Recolhido>
 );
 
 export function Selo({ texto, cor }: { texto: string; cor: string }) {

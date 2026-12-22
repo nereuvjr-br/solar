@@ -1,12 +1,15 @@
-// Os avisos da usina, calculados no telefone com a leitura mais recente (as mesmas regras do painel na web).
+// Os avisos da usina, calculados no telefone com a leitura mais recente (as mesmas regras do painel na web) e juntados aos que o
+// servidor tem em aberto: ele acompanha a usina há mais tempo e sabe, por exemplo, que ela não gera há 15 minutos.
 import { num } from "./formato";
-import type { Leitura } from "./tipos";
+import { gravidadeDe, mensagemDe, textoDe } from "./textosAvisos";
+import type { AvisoServidor, Leitura } from "./tipos";
 
 export type Gravidade = "critical" | "warning" | "info";
 export interface Aviso { id: string; gravidade: Gravidade; titulo: string; texto: string; detalhe?: string }
 
 const I_MAX_PV = 26, TEMP_AVISO = 65, TEMP_CRITICA = 75, V_MIN = 200, V_MAX = 253, F_MIN = 59.5, F_MAX = 60.5, PF_MIN = 0.85;
 const ATRASO_AVISO_S = 360, ATRASO_CRITICO_S = 900;
+const ORDEM: Record<Gravidade, number> = { critical: 0, warning: 1, info: 2 };
 
 export function avisosDaLeitura(d: Leitura | null, solFirme: boolean): Aviso[] {
   if (!d) return [];
@@ -23,9 +26,10 @@ export function avisosDaLeitura(d: Leitura | null, solFirme: boolean): Aviso[] {
   if (solFirme && atraso > ATRASO_AVISO_S) {
     a.push({ id: "stale", gravidade: "warning", titulo: "Os dados estão atrasados", texto: "Costuma voltar sozinho em alguns minutos.", detalhe: `Última leitura há ${minutos} min` });
   }
-  if (d.status_code === 3) {
-    a.push({ id: "fault", gravidade: "critical", titulo: "O inversor está com defeito", texto: "Ele avisou que encontrou uma falha. Anote o que aparece no visor e chame o instalador.", detalhe: "Status 3 (Fault)" });
-  } else if (Number.isFinite(d.status_code) && ![0, 1, 2, 4].includes(d.status_code)) { // leitura sem o campo não gera aviso
+  // os mesmos códigos do servidor (collector.py): 3 e 5 são defeito; 0, 1 e 2 são os normais
+  if ([3, 5].includes(d.status_code)) {
+    a.push({ id: "fault", gravidade: "critical", titulo: "O inversor está com defeito", texto: "Ele avisou que encontrou uma falha. Anote o que aparece no visor e chame o instalador.", detalhe: `Status ${d.status_code} (Fault)` });
+  } else if (Number.isFinite(d.status_code) && ![0, 1, 2].includes(d.status_code)) { // leitura sem o campo não gera aviso
     a.push({ id: "fault_unknown", gravidade: "warning", titulo: "O inversor enviou um aviso que não reconhecemos", texto: "Se continuar por mais de um dia, mostre ao instalador.", detalhe: `Status ${d.status_code}` });
   }
   if (d.temp_inversor >= TEMP_CRITICA) {
@@ -54,7 +58,8 @@ export function avisosDaLeitura(d: Leitura | null, solFirme: boolean): Aviso[] {
   }
   const gerando = d.p_pv1 + d.p_pv2 > 50 || d.status_code === 2;
   const v = d.v_l1 ?? 0;
-  if (gerando && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
+  // fora da rede o inversor não gera: com sol firme não dá para exigir "gerando" aqui (a mesma regra do site)
+  if ((gerando || solFirme) && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
     a.push({ id: "v_grid_off", gravidade: "critical", titulo: "O inversor está desligado da rede", texto: "Há sol nas placas, mas a energia não está saindo. Veja se faltou luz na casa ou se o disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.", detalhe: `${num(v)} V na saída, ${num(Math.max(d.v_pv1, d.v_pv2))} V nas placas` });
   } else if (gerando && v > 0 && (v < V_MIN || v > V_MAX)) {
     const baixa = v < V_MIN;
@@ -68,6 +73,27 @@ export function avisosDaLeitura(d: Leitura | null, solFirme: boolean): Aviso[] {
   if (gerando && pf > 0 && pf < PF_MIN && d.p_ativa_total > 500) {
     a.push({ id: "pf_low", gravidade: "info", titulo: "O inversor está com uma medida fora do comum", texto: "Não exige ação agora. Comente com o instalador na próxima visita.", detalhe: `Fator de potência ${num(pf, 2)}, recomendado ${num(PF_MIN, 2)} ou mais` });
   }
-  const ordem: Record<Gravidade, number> = { critical: 0, warning: 1, info: 2 };
-  return a.sort((x, y) => ordem[x.gravidade] - ordem[y.gravidade]);
+  return a.sort((x, y) => ORDEM[x.gravidade] - ORDEM[y.gravidade]);
+}
+
+/** Nomes diferentes para o mesmo problema, no telefone e no servidor: aparece um só */
+const ASSUNTO: Record<string, string | undefined> = {
+  stale: "leitura", offline: "leitura", sem_dados: "leitura", v_grid_off: "geracao", sem_producao: "geracao", temp_warn: "temperatura", temp_crit: "temperatura",
+  fault: "defeito", fault_unknown: "defeito",
+};
+const assunto = (id: string) => ASSUNTO[id] ?? id.replace(/^(i_pv\d)_.*/, "$1");
+
+/** O servidor ainda tem um problema em aberto? O que é só informação não conta. */
+export const emAberto = (a: AvisoServidor): boolean => !a.resolved && gravidadeDe(a) !== "info";
+/** O servidor só encerra o "não está gerando" depois de 3 min gerando. Se uma leitura mais nova já mostra a volta, o cartão não aparece. */
+const voltouAGerar = (a: AvisoServidor, d: Leitura) => a.alert_id === "sem_producao" && d.p_ativa_total >= 50 && d.timestamp > (a.ultima_vez ?? a.timestamp);
+
+/** Os avisos da leitura mais os que o servidor tem em aberto. Do mesmo problema fica o mais grave; se empatar, o da leitura, que é mais novo. */
+export function juntarAvisos(daLeitura: Aviso[], doServidor: AvisoServidor[], d: Leitura): Aviso[] {
+  const abertos = doServidor.filter((a) => emAberto(a) && !voltouAGerar(a, d)).map((a): Aviso => {
+    const [texto, ...medida] = mensagemDe(a).split("\n");
+    return { id: a.alert_id, gravidade: gravidadeDe(a), titulo: textoDe(a).titulo, texto, detalhe: medida.join("\n") || undefined };
+  });
+  const todos = [...daLeitura, ...abertos].sort((x, y) => ORDEM[x.gravidade] - ORDEM[y.gravidade]);
+  return todos.filter((a, i) => todos.findIndex((b) => assunto(b.id) === assunto(a.id)) === i);
 }

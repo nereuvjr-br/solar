@@ -10,21 +10,21 @@ Fluxo principal:
   5. Persiste o registro completo no banco SQLite via db.py.
   6. Aguarda INTERVALO_NORMAL_S e repete. Toda leitura vai para a tela;
      o banco e os alertas ficam no ritmo de INTERVALO_BANCO_S.
-  7. Gestão de estado noturno: ao receber TimeoutError / ConnectionRefused /
-     NoSocketAvailableError (inversor desligado sem sol), entra em modo de
-     espera longa e registra: "Inversor Offline - Aguardando luz solar".
+  7. Leitura que falha, por qualquer motivo, segue um caminho só (_leitura_falhou):
+     de dia tenta de novo a cada 30 s e avisa depois de 5 min sem leitura com sol
+     firme; de noite o inversor dorme, então espera mais e fica em silêncio.
 """
 
 import logging
 import time
 import threading
-from datetime import datetime, date, timezone, timedelta
+from datetime import datetime, timedelta
+from typing import Any, Callable, Dict, Optional
 
-import requests as _requests
-from pysolarmanv5 import PySolarmanV5, V5FrameError  # type: ignore
-from pysolarmanv5.pysolarmanv5 import NoSocketAvailableError  # type: ignore
+from pysolarmanv5 import PySolarmanV5  # type: ignore
 
 import db
+import sol
 import ws_client
 import config
 import log_manager
@@ -33,65 +33,6 @@ import telegram_notifier as tg
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log_manager.init_logging()
 logger = logging.getLogger("collector")
-
-# ─── Janela Solar Dinâmica (sunrise-sunset.org) ────────────────────────────────
-
-_janela_cache: dict = {}  # {"date": date, "inicio": datetime, "fim": datetime}
-
-
-def _janela_solar() -> tuple[datetime, datetime]:
-    """
-    Retorna (inicio, fim) do período solar de hoje, com margem configurada.
-    Usa a API sunrise-sunset.org com as coordenadas do config.py.
-    Resultado é cacheado por dia — só faz uma requisição HTTP por dia.
-    Em caso de falha na API, usa os horários fixos de fallback do config.py.
-    """
-    hoje = date.today()
-    if _janela_cache.get("date") == hoje:
-        return _janela_cache["inicio"], _janela_cache["fim"]
-
-    try:
-        resp = _requests.get(
-            "https://api.sunrise-sunset.org/json",
-            params={
-                "lat": config.LATITUDE,
-                "lng": config.LONGITUDE,
-                "date": hoje.isoformat(),
-                "formatted": 0,
-            },
-            timeout=10,
-        )
-        resp.raise_for_status()
-        data = resp.json()["results"]
-
-        # A API retorna UTC — converte para horário local
-        sunrise_utc = datetime.fromisoformat(data["sunrise"])
-        sunset_utc  = datetime.fromisoformat(data["sunset"])
-        sunrise_local = sunrise_utc.astimezone().replace(tzinfo=None)
-        sunset_local  = sunset_utc.astimezone().replace(tzinfo=None)
-
-        margem = timedelta(minutes=config.MARGEM_SOLAR_MIN)
-        inicio = sunrise_local - margem
-        fim    = sunset_local  + margem
-
-        _janela_cache["date"]   = hoje
-        _janela_cache["inicio"] = inicio
-        _janela_cache["fim"]    = fim
-        logger.info(
-            "Janela solar atualizada: %s – %s (margem ±%dmin)",
-            inicio.strftime("%H:%M"), fim.strftime("%H:%M"), config.MARGEM_SOLAR_MIN,
-        )
-        return inicio, fim
-
-    except Exception as exc:
-        logger.warning(
-            "Falha ao buscar sunrise-sunset.org: %s. Usando horários fixos (%02dh–%02dh).",
-            exc, config.HORA_INICIO_SOLAR_FALLBACK, config.HORA_FIM_SOLAR_FALLBACK,
-        )
-        now = datetime.now()
-        inicio = now.replace(hour=config.HORA_INICIO_SOLAR_FALLBACK, minute=0, second=0, microsecond=0)
-        fim    = now.replace(hour=config.HORA_FIM_SOLAR_FALLBACK,    minute=0, second=0, microsecond=0)
-        return inicio, fim
 
 # ─── Inicialização de Configuração do Banco ───────────────────────────────────
 
@@ -194,18 +135,14 @@ def _ler_telemetria(modbus: PySolarmanV5) -> dict:
     Realiza a leitura dos registradores em blocos e retorna um dict formatado.
     Lida com a diferença entre as tabelas de Deye Trifásico e Monofásico.
     """
-    try:
-        # Bloco A (reg 58–90) — Status, Energia, Temperatura
-        bloco_a = modbus.read_holding_registers(register_addr=config.BLOCO_A_START, quantity=config.BLOCO_A_COUNT)
-        # Bloco B (reg 109–112) — Strings DC
-        bloco_b = modbus.read_holding_registers(register_addr=config.BLOCO_B_START, quantity=config.BLOCO_B_COUNT)
-        # Bloco C (reg 596–615) — Saída AC (alguns modelos); só é lido se algum registrador estiver nele
-        bloco_c = []
-        if _usa_bloco_c():
-            bloco_c = modbus.read_holding_registers(register_addr=config.BLOCO_C_START, quantity=config.BLOCO_C_COUNT)
-    except Exception as e:
-        logger.error(f"Erro na leitura Modbus: {e}")
-        raise
+    # Bloco A (reg 58–90) — Status, Energia, Temperatura
+    bloco_a = modbus.read_holding_registers(register_addr=config.BLOCO_A_START, quantity=config.BLOCO_A_COUNT)
+    # Bloco B (reg 109–112) — Strings DC
+    bloco_b = modbus.read_holding_registers(register_addr=config.BLOCO_B_START, quantity=config.BLOCO_B_COUNT)
+    # Bloco C (reg 596–615) — Saída AC (alguns modelos); só é lido se algum registrador estiver nele
+    bloco_c = []
+    if _usa_bloco_c():
+        bloco_c = modbus.read_holding_registers(register_addr=config.BLOCO_C_START, quantity=config.BLOCO_C_COUNT)
 
     # -- Helper para ler de qualquer bloco com base no endereço --
     def get_reg(reg_addr):
@@ -296,9 +233,12 @@ def _criar_cliente() -> PySolarmanV5:
 
 def _fechar(modbus) -> None:
     try:
-        modbus.sock.close()
+        modbus.disconnect()  # encerra também a thread de leitura da biblioteca
     except Exception:
-        pass
+        try:
+            modbus.sock.close()
+        except Exception:
+            pass
 
 
 def _ler_com_conexao(modbus):
@@ -310,7 +250,7 @@ def _ler_com_conexao(modbus):
         try:
             return modbus, _ler_telemetria(modbus)
         except Exception as e:
-            logger.warning("Conexão com o inversor caiu (%s). Reconectando.", e)
+            logger.warning("Conexão com o inversor caiu (%s: %r). Reconectando.", type(e).__name__, e)
             _fechar(modbus)
     modbus = _criar_cliente()
     try:
@@ -320,100 +260,314 @@ def _ler_com_conexao(modbus):
         raise
 
 
-# ─── Avaliação de Alertas Telegram ────────────────────────────────────────────────
+# ─── Avisos: tempo mínimo para aparecer e para sumir ──────────────────────────
+
+# Limites das medidas (os mesmos do painel). O de saída é mais folgado, para o aviso não ficar piscando.
+TEMP_CRITICA, TEMP_CRITICA_SAI = 75, 70
+TEMP_AVISO, TEMP_AVISO_SAI = 65, 60
+V_MIN, V_MIN_SAI = 200, 205
+V_MAX, V_MAX_SAI = 253, 250
+F_MIN, F_MIN_SAI = 59.5, 59.6
+F_MAX, F_MAX_SAI = 60.5, 60.4
+I_FOLGA_SAI = 1.0            # A abaixo do limite da entrada
+
+CONFIRMA_S = 60              # o problema precisa durar isto para virar aviso
+NORMAL_S = 180               # e a medida precisa ficar normal por isto para ele ser encerrado
+SEM_PRODUCAO_S = 15 * 60
+SEM_LEITURA_S = 5 * 60
+REPETE_S = 60                # com o aviso aberto, atualiza a linha do banco neste ritmo
+UMA_VEZ_S = 12 * 3600        # Telegram: não repete no mesmo dia
+
+
+class _Cronometro:
+    """Há quantos segundos uma condição vale. Perdoa interrupções de até `perdao` segundos."""
+
+    def __init__(self) -> None:
+        self.desde: Optional[float] = None
+        self.visto = 0.0
+
+    def marcar(self, vale: bool, agora: float, perdao: float) -> Optional[float]:
+        # Sem leituras por um tempo (`sem_ver`) não dá para dizer que a condição continuou. Precisa ser mais que o
+        # intervalo entre duas leituras e que uma leitura que falhou (a próxima tentativa vem uns 30 s depois)
+        sem_ver = max(120, 3 * max(config.INTERVALO_BANCO_S, config.INTERVALO_NORMAL_S))
+        if self.desde is not None and agora - self.visto > (sem_ver if vale else perdao):
+            self.desde = None
+        if not vale:
+            return None
+        if self.desde is None:
+            self.desde = agora
+        self.visto = agora
+        return agora - self.desde
+
+
+class _Aviso:
+    def __init__(self, ativo: bool = False) -> None:
+        self.ativo = ativo
+        self.gravado = float("-inf")
+        self.dia = None  # último dia em que foi criado, para os que só saem uma vez por dia
+        self.ruim, self.normal = _Cronometro(), _Cronometro()
+
+
+_avisos: Dict[str, _Aviso] = {}
+
+
+def _aviso(alert_id: str) -> _Aviso:
+    return _avisos.setdefault(alert_id, _Aviso())
+
+
+def _levantar(alert_id: str, severity: str, title: str, message: str, cooldown_s: Optional[int] = None) -> None:
+    """Cria o aviso ou, se ele já está aberto, confirma de tempos em tempos que o problema continua."""
+    a, agora = _aviso(alert_id), time.monotonic()
+    if a.ativo and agora - a.gravado < REPETE_S:
+        return
+    if not a.ativo:
+        logger.warning("Aviso: %s", title)
+    tg.send_if_needed(alert_id, severity, title, message, cooldown_s=cooldown_s, continua=a.ativo)
+    a.ativo, a.gravado = True, agora
+
+
+def _encerrar(alert_id: str, title: str) -> None:
+    """Encerra o aviso, se estiver aberto. Se o banco não respondeu, continua aberto e a próxima leitura tenta de novo."""
+    a = _aviso(alert_id)
+    if a.ativo:
+        a.ativo = not tg.resolve_if_active(alert_id, title)
+
+
+def _ja_saiu_hoje(alert_id: str) -> bool:
+    a, hoje = _aviso(alert_id), datetime.now().date()
+    if a.dia != hoje and db.alerta_no_dia(alert_id, hoje):
+        a.dia = hoje
+    return a.dia == hoje
+
+
+def _regra(
+    alert_id: str, ruim: bool, normal: bool,
+    severity: str, title: str, message: str, volta: str,
+    confirma_s: float = CONFIRMA_S, pode: bool = True, uma_vez_por_dia: bool = False,
+) -> None:
+    """
+    Avalia uma medida. `ruim` abre o aviso depois de `confirma_s`; `normal` encerra depois de NORMAL_S.
+    Entre os dois limites, nada muda. `pode=False` impede de abrir, mas não encerra.
+    """
+    a, agora = _aviso(alert_id), time.monotonic()
+    ha_ruim = a.ruim.marcar(ruim, agora, perdao=30)
+    ha_normal = a.normal.marcar(normal, agora, perdao=0)
+    if a.ativo:
+        if ha_normal is not None and ha_normal >= NORMAL_S:
+            _encerrar(alert_id, volta)
+            return
+    elif ha_ruim is None or ha_ruim < confirma_s or not pode or (uma_vez_por_dia and _ja_saiu_hoje(alert_id)):
+        return
+    if ruim:
+        _levantar(alert_id, severity, title, message, UMA_VEZ_S if uma_vez_por_dia else None)
+        a.dia = datetime.now().date()
+
+
+def _n(valor: float, casas: int = 1) -> str:
+    return f"{valor:.{casas}f}".replace(".", ",")
+
+
+# ─── Avaliação de Alertas ─────────────────────────────────────────────────────
 
 def _avaliar_alertas_telegram(dados: dict) -> None:
     """
-    Avalia os dados de telemetria e envia/resolve alertas via Telegram.
+    Avalia os dados de telemetria e abre/encerra os avisos (banco, celular e Telegram).
     Espelha a lógica do useAlerts.ts do frontend.
     """
     temp    = dados.get("temp_inversor", 0)
-    i_pv1   = dados.get("i_pv1", 0)
-    i_pv2   = dados.get("i_pv2", 0)
-    p_pv1   = dados.get("p_pv1", 0)
-    p_pv2   = dados.get("p_pv2", 0)
+    p_pv    = dados.get("p_pv1", 0) + dados.get("p_pv2", 0)
+    v_pv    = max(dados.get("v_pv1", 0), dados.get("v_pv2", 0))
+    p_saida = dados.get("p_ativa_total", 0)
     v_l1    = dados.get("v_l1", 0)
     f_grid  = dados.get("f_grid", 0)
-    status  = dados.get("status_code", -1)
-    is_gen  = (p_pv1 + p_pv2) > 50 or status == 2
+    status  = dados.get("status_code", 0)
+    is_gen  = p_pv > 50 or status == 2
 
-    # ─ Fault ────────────────────────────────────────────────────────
-    if status == 3:
-        tg.send_if_needed(
-            "fault", "critical",
-            "Falha no Inversor",
-            f"O inversor entrou em modo FAULT (código 3).\n"
-            f"▸ Verifique o display do equipamento\n"
-            f"▸ Confira se há sobrecarga ou curto nos painéis\n"
-            f"▸ Reinicie o inversor se necessário",
-        )
-    else:
-        tg.resolve_if_active("fault", "Inversor — Falha resolvida")
+    # ─ Falha declarada pelo inversor: avisa na primeira leitura ──────────────
+    falha = status in (3, 5)
+    _regra(
+        "fault", falha, not falha, "critical",
+        "O inversor está com defeito",
+        "Ele avisou que encontrou uma falha. Anote o que aparece no visor e chame o instalador.\n"
+        f"Código {status}",
+        "O inversor saiu da falha", confirma_s=0,
+    )
+    estranho = not falha and status not in (0, 1, 2)
+    _regra(
+        "fault_unknown", estranho, not estranho, "warning",
+        "O inversor enviou um aviso que não reconhecemos",
+        f"Se continuar por mais de um dia, mostre ao instalador.\nCódigo {status}",
+        "O inversor voltou a um estado conhecido",
+    )
 
-    # ─ Temperatura ────────────────────────────────────────────
-    if temp >= 75:
-        tg.send_if_needed(
-            "temp_crit", "critical",
-            "Temperatura Crítica — Inversor",
-            f"Temp atual: {temp:.1f} °C  |  Limite: 75 °C\n"
-            f"▸ Risco iminente de desligamento térmico\n"
-            f"▸ Verifique ventilação e obstrução do dissipador",
-        )
-    elif temp >= 65:
-        tg.send_if_needed(
-            "temp_warn", "warning",
-            "Temperatura Elevada — Inversor",
-            f"Temp atual: {temp:.1f} °C  |  Aviso: ≥ 65 °C\n"
-            f"▸ Confira a ventilação do ambiente de instalação",
-        )
-    else:
-        tg.resolve_if_active("temp_crit", "Temperatura crítica resolvida")
-        tg.resolve_if_active("temp_warn", "Temperatura normalizada")
+    # ─ Sol nas placas e nada saindo, seja qual for o código do inversor ──────
+    sem_rede = v_l1 < 50
+    _regra(
+        "sem_producao", sol.esta_firme(datetime.now()) and v_pv > 150 and p_saida < 50, p_saida >= 50, "critical",
+        "A usina não está gerando",
+        ("Há sol nas placas, mas o inversor está sem a energia da rua. Veja se faltou luz na casa ou se o "
+         "disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.\n" if sem_rede else
+         "Há sol nas placas e a rede está ligada, mas o inversor não está produzindo. Veja se há algum aviso "
+         "no visor dele e chame o instalador se não voltar.\n")
+        + f"Saída: {p_saida} W e {_n(v_l1, 0)} V; placas: {_n(v_pv, 0)} V",
+        "A usina voltou a gerar", confirma_s=SEM_PRODUCAO_S,
+    )
 
-    # ─ Sobrecorrente MPPT ──────────────────────────────────────────
-    for idx, i_pv in [(1, i_pv1), (2, i_pv2)]:
-        if i_pv >= 26:
+    # ─ Temperatura ───────────────────────────────────────────────────────────
+    _regra(
+        "temp_crit", temp >= TEMP_CRITICA, temp < TEMP_CRITICA_SAI, "critical",
+        "O inversor está quente demais",
+        "Ele pode se desligar para se proteger. Veja se há algo tampando a ventilação e chame o instalador "
+        f"se não esfriar.\n{_n(temp)} °C, limite de {TEMP_CRITICA} °C",
+        "A temperatura do inversor baixou",
+    )
+    _regra(
+        "temp_warn", temp >= TEMP_AVISO, temp < TEMP_AVISO_SAI, "warning",
+        "O inversor está mais quente que o normal",
+        f"Deixe o espaço em volta dele livre para o ar circular.\n{_n(temp)} °C, aviso a partir de {TEMP_AVISO} °C",
+        "A temperatura do inversor voltou ao normal",
+        pode=temp < TEMP_CRITICA and not _aviso("temp_crit").ativo,  # o grave já diz tudo
+    )
+
+    # ─ Corrente no limite da entrada: não é perigo, é sol desperdiçado ───────
+    limite = config.USINA_I_MAX_MPPT_A
+    for idx in (1, 2):
+        i_pv = dados.get(f"i_pv{idx}", 0)
+        _regra(
+            f"i_pv{idx}_limite", i_pv >= limite, i_pv < limite - I_FOLGA_SAI, "warning",
+            "Parte do sol está sendo desperdiçada",
+            "As placas estão mandando mais energia do que a entrada do inversor aceita, e o excesso se perde. "
+            "Não é perigoso. Mostre este aviso ao instalador.\n"
+            f"Entrada PV{idx}: {_n(i_pv)} A de {_n(limite, 0)} A",
+            f"A entrada PV{idx} saiu do limite", uma_vez_por_dia=True,
+        )
+
+    # ─ Rede: só é avaliada com o inversor gerando; em repouso as medidas não valem ─
+    na_rede = is_gen and not sem_rede
+    volta = "A tensão da rua voltou ao normal"
+    _regra(
+        "v_grid_low", na_rede and v_l1 < V_MIN, not na_rede or v_l1 >= V_MIN_SAI, "warning",
+        "A energia da rua está fraca",
+        "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa.\n"
+        f"{_n(v_l1)} V, esperado entre {V_MIN} e {V_MAX} V",
+        volta,
+    )
+    _regra(
+        "v_grid_high", na_rede and v_l1 > V_MAX, not na_rede or v_l1 <= V_MAX_SAI, "warning",
+        "A energia da rua está forte demais",
+        "O problema vem da rede, não das placas, e o inversor pode parar por segurança. Se acontecer com "
+        f"frequência, avise a Energisa.\n{_n(v_l1)} V, esperado entre {V_MIN} e {V_MAX} V",
+        volta,
+    )
+    if _aviso("v_grid_low").ativo and _aviso("v_grid_high").ativo:  # uma tomou o lugar da outra
+        _encerrar("v_grid_high" if v_l1 < V_MIN else "v_grid_low", volta)
+
+    mede_f = is_gen and f_grid > 0
+    _regra(
+        "freq", mede_f and not F_MIN <= f_grid <= F_MAX, not mede_f or F_MIN_SAI <= f_grid <= F_MAX_SAI, "warning",
+        "A energia da rua está instável",
+        "O inversor pode pausar por segurança e volta sozinho quando a rede normalizar.\n"
+        f"{_n(f_grid, 2)} Hz, esperado perto de 60 Hz",
+        "A energia da rua voltou ao normal",
+    )
+
+
+# ─── Comunicação com o inversor ───────────────────────────────────────────────
+
+_ultimo_log: Dict[str, float] = {}
+
+
+def _hora_de_registrar(assunto: str, intervalo_s: float) -> bool:
+    """Evita milhares de linhas iguais no log quando um problema dura horas."""
+    agora = time.monotonic()
+    if agora - _ultimo_log.get(assunto, float("-inf")) < intervalo_s:
+        return False
+    _ultimo_log[assunto] = agora
+    return True
+
+
+class _Comunicacao:
+    """O que se sabe da conversa com o inversor desde que o coletor começou."""
+
+    def __init__(self) -> None:
+        self.inicio = datetime.now()
+        self.ultima_boa: Optional[datetime] = None  # pode ser de antes de o coletor reiniciar
+        self.falhando = False
+
+
+def _preparar() -> _Comunicacao:
+    """Ao começar: retoma os avisos que ficaram abertos e registra se o sistema passou um tempo desligado."""
+    com = _Comunicacao()
+    abertos = db.alertas_ativos()
+    _ultimo_log.clear()
+    _avisos.clear()
+    _avisos.update({alert_id: _Aviso(ativo=True) for alert_id in abertos})
+
+    ultimo = db.obter_ultimo_registro()
+    if ultimo:
+        com.ultima_boa = min(datetime.fromisoformat(ultimo["timestamp"]), com.inicio)
+        # Com "offline" ou "sem_dados" aberto, a falta de leituras já foi avisada
+        if not abertos & {"offline", "sem_dados"} and sol.teve_sol_firme(com.ultima_boa, com.inicio, minutos=15):
             tg.send_if_needed(
-                f"i_pv{idx}_crit", "critical",
-                f"Sobrecorrente — String PV{idx}",
-                f"Corrente medida: {i_pv:.1f} A  |  Limite: 26 A\n"
-                f"▸ Verifique o string box e os fusíveis do PV{idx}\n"
-                f"▸ Possível curto ou módulo defeituoso",
+                "fora_do_ar", "info", "O painel ficou fora do ar",
+                f"Não houve leituras nem avisos de {com.ultima_boa:%d/%m às %H:%M} até {com.inicio:%d/%m às %H:%M}. "
+                "Costuma ser falta de luz ou reinício do servidor. A usina pode ter gerado normalmente.",
             )
-        else:
-            tg.resolve_if_active(f"i_pv{idx}_crit", f"Corrente PV{idx} normalizada")
+            tg.resolve_if_active("fora_do_ar", "", avisar=False)
+    return com
 
-    # ─ Tensão AC ─────────────────────────────────────────────────
-    if is_gen and v_l1 > 0:
-        if v_l1 < 200:
-            tg.send_if_needed(
-                "v_grid_low", "warning",
-                "Sub-tensão na Rede Elétrica",
-                f"Tensão L1: {v_l1:.1f} V  |  Mínimo: 200 V\n"
-                f"▸ Contate a concessionária se persistir",
-            )
-        elif v_l1 > 253:
-            tg.send_if_needed(
-                "v_grid_high", "warning",
-                "Sobre-tensão na Rede Elétrica",
-                f"Tensão L1: {v_l1:.1f} V  |  Máximo: 253 V\n"
-                f"▸ O inversor pode desligar por proteção\n"
-                f"▸ Contate a concessionária se persistir",
-            )
-        else:
-            tg.resolve_if_active("v_grid_low", "Tensão AC normalizada")
-            tg.resolve_if_active("v_grid_high", "Tensão AC normalizada")
 
-    # ─ Frequência AC ─────────────────────────────────────────────
-    if is_gen and f_grid > 0 and (f_grid < 59.5 or f_grid > 60.5):
-        tg.send_if_needed(
-            "freq", "warning",
-            "Frequência da Rede Anormal",
-            f"Frequência: {f_grid:.2f} Hz  |  Normal: 59.5–60.5 Hz\n"
-            f"▸ Instabilidade na rede da concessionária",
+def _leitura_boa(com: _Comunicacao) -> None:
+    com.ultima_boa = datetime.now()
+    if com.falhando:
+        logger.info("Inversor respondeu. Retomando a coleta normal.")
+        com.falhando = False
+        _ultimo_log.clear()
+    _encerrar("offline", "O inversor voltou a responder")
+
+
+def _leitura_falhou(com: _Comunicacao, erro: Exception, gasto_s: float) -> float:
+    """
+    Caminho único para qualquer erro de leitura. Retorna quantos segundos esperar até a próxima tentativa.
+    O que decide o aviso é o tempo sem leitura com sol firme, e não o tipo do erro.
+    """
+    agora = datetime.now()
+    acorda, dorme = sol.janela(agora.date())
+    de_dia = acorda <= agora < dorme
+    com.falhando = True
+
+    if _hora_de_registrar(f"leitura {type(erro).__name__} {de_dia}", 600 if de_dia else 6 * 3600):
+        logger.warning(
+            "Sem resposta do inversor%s. Erro: %s: %r",
+            "" if de_dia else " (de noite ele fica desligado)", type(erro).__name__, erro,
         )
-    else:
-        tg.resolve_if_active("freq", "Frequência normalizada")
+
+    das, ate = sol.firme(agora.date())
+    # A contagem começa com o sol firme: a falta de leitura de madrugada não conta
+    desde = max(com.inicio, das, com.ultima_boa or das)
+    if das <= agora < ate and agora - desde >= timedelta(seconds=SEM_LEITURA_S):
+        ultima = f"\nÚltima leitura: {com.ultima_boa:%d/%m às %H:%M}" if com.ultima_boa else ""
+        if not _aviso("offline").ativo:
+            tg.resolve_if_active("sem_dados", "", avisar=False)  # é a mesma falta de leitura, vista pela API
+        _levantar(
+            "offline", "critical", "Sem comunicação com o inversor",
+            "O sol já está firme e o inversor não responde há mais de 5 minutos. A usina pode continuar gerando, mas "
+            "não conseguimos ver. Confira se ele está ligado e se a internet da casa está funcionando." + ultima,
+            cooldown_s=UMA_VEZ_S if _aviso("offline").ativo else None,
+        )
+
+    if de_dia:
+        return max(30 - gasto_s, 5)
+    return max(config.INTERVALO_NOTURNO_S, 30)
+
+
+def _tentar(o_que: str, funcao: Callable[..., Any], *args: Any) -> None:
+    """Um passo que falha (ex.: disco cheio) não pode impedir os seguintes."""
+    try:
+        funcao(*args)
+    except Exception as e:
+        if _hora_de_registrar(o_que, 600):
+            logger.exception("Não foi possível %s: %s: %r", o_que, type(e).__name__, e)
 
 
 # ─── Loop principal ──────────────────────────────────────────────────────────────
@@ -441,7 +595,7 @@ def run() -> None:
         ws_thread.start()
         logger.info("WS client iniciado em thread daemon.")
 
-    _estava_offline = False
+    com = _preparar()
     _resumo_enviado_hoje = False
 
     modbus = None
@@ -450,6 +604,7 @@ def run() -> None:
 
     while True:
         inicio = time.monotonic()
+        _tentar("enviar as mensagens que faltam no Telegram", tg.mandar_voltas)
         gravar = inicio - ultima_gravacao >= config.INTERVALO_BANCO_S - 0.5
         if gravar:
             # Pega mudanças feitas via API; se o endereço mudou, reconecta
@@ -460,31 +615,24 @@ def run() -> None:
                 modbus = None
             alvo = novo_alvo
 
-        manter_conexao = False
         try:
             modbus, dados = _ler_com_conexao(modbus)
+        except Exception as e:
+            modbus = None  # _ler_com_conexao já fechou
+            time.sleep(_leitura_falhou(com, e, time.monotonic() - inicio))
+            continue
 
-            # ── Inserção no banco ────────────────────────────────────────────
-            if gravar:
-                db.inserir_telemetria(dados)
-                ultima_gravacao = inicio
+        try:
+            _leitura_boa(com)
 
             # ── Push para a nuvem via WebSocket ───────────────────────────────
             if config.WS_ENABLED:
-                ws_client.enqueue(dados)
-
-            if _estava_offline:
-                logger.info(
-                    "Inversor Online — retomando coleta normal (%.1f°C | status=%d).",
-                    dados["temp_inversor"], dados["status_code"],
-                )
-                _estava_offline = False
-                # Notifica recuperação de comunicação
-                tg.resolve_if_active("offline", "Inversor voltou a comunicar")
+                _tentar("enviar a leitura ao vivo", ws_client.enqueue, dados)
 
             if gravar:
-                # ── Avaliação de alertas para Telegram ───────────────────────────
-                _avaliar_alertas_telegram(dados)
+                ultima_gravacao = inicio
+                _tentar("gravar a leitura no banco", db.inserir_telemetria, dados)
+                _tentar("avaliar os avisos", _avaliar_alertas_telegram, dados)
 
                 # ── Resumo diário às 20h ─────────────────────────────────────────
                 hora_atual = datetime.now().hour
@@ -519,121 +667,12 @@ def run() -> None:
                     )
 
             # ── Intervalo de Coleta ──────────────────────────────────────────
-            manter_conexao = True
             gasto = time.monotonic() - inicio
             time.sleep(max(config.INTERVALO_NORMAL_S - gasto, 0.5))
 
-        except (ConnectionRefusedError, TimeoutError, OSError) as e:
-            # Erro de conexão genérico (ex: inversor dormindo à noite)
-            if not _estava_offline:
-                logger.warning(
-                    "Inversor Offline (ou rede indisponível). Mudando para modo noturno (espera de %ds). Erro: %s",
-                    config.INTERVALO_NOTURNO_S, str(e),
-                )
-                _estava_offline = True
-                tg.send_if_needed(
-                    alert_id="offline",
-                    severity="warning",
-                    title="Inversor Sem Comunicação",
-                    message=(
-                        f"Datalogger: {config.INVERTER_IP}:{config.INVERTER_PORT}\n"
-                        f"▸ Verificar rede local e cabo do datalogger\n"
-                        f"▸ Pode ser desligamento noturno normal"
-                    ),
-                    cooldown_s=3600,  # 1h — evita spam durante a noite
-                )
-
-            # Registra no banco mesmo offline (opcional, para gráfico de status 0)
-            # db.inserir_telemetria({"status_code": 0})
-
-            time.sleep(config.INTERVALO_NOTURNO_S)
-
-        except NoSocketAvailableError as e:
-            agora = datetime.now()
-            sol_inicio, sol_fim = _janela_solar()
-            periodo_solar = sol_inicio <= agora < sol_fim
-
-            if not periodo_solar:
-                # À noite: comportamento silencioso esperado
-                if not _estava_offline:
-                    logger.warning(
-                        "Inversor desligado (modo noturno). Aguardando %ds. [%s fora de %s–%s]",
-                        config.INTERVALO_NOTURNO_S,
-                        agora.strftime("%H:%M"),
-                        sol_inicio.strftime("%H:%M"),
-                        sol_fim.strftime("%H:%M"),
-                    )
-                    _estava_offline = True
-                time.sleep(config.INTERVALO_NOTURNO_S)
-
-            else:
-                # Durante o dia: pode ser falha real — tenta novamente antes de alertar
-                logger.warning(
-                    "NoSocketAvailable durante período solar (%s, janela %s–%s). Iniciando retentativas (max=%d)...",
-                    agora.strftime("%H:%M"),
-                    sol_inicio.strftime("%H:%M"),
-                    sol_fim.strftime("%H:%M"),
-                    config.MAX_TENTATIVAS_SOCKET,
-                )
-                recuperado = False
-                for tentativa in range(1, config.MAX_TENTATIVAS_SOCKET + 1):
-                    time.sleep(30)
-                    try:
-                        modbus_retry = _criar_cliente()
-                        dados = _ler_telemetria(modbus_retry)
-                        db.inserir_telemetria(dados)
-                        if config.WS_ENABLED:
-                            ws_client.enqueue(dados)
-                        try:
-                            modbus_retry.sock.close()
-                        except Exception:
-                            pass
-                        logger.info(
-                            "Reconectado após %d tentativa(s). Retomando coleta normal.",
-                            tentativa,
-                        )
-                        recuperado = True
-                        break
-                    except Exception as retry_err:
-                        logger.warning(
-                            "Tentativa %d/%d falhou: %s",
-                            tentativa, config.MAX_TENTATIVAS_SOCKET, str(retry_err),
-                        )
-
-                if not recuperado:
-                    if not _estava_offline:
-                        logger.error(
-                            "Falha de socket após %d tentativas durante período solar. Declarando offline.",
-                            config.MAX_TENTATIVAS_SOCKET,
-                        )
-                        _estava_offline = True
-                        tg.send_if_needed(
-                            alert_id="offline",
-                            severity="critical",
-                            title="⚠️ Falha de Comunicação Durante Geração Solar",
-                            message=(
-                                f"Datalogger: {config.INVERTER_IP}:{config.INVERTER_PORT}\n"
-                                f"Hora: {agora.strftime('%H:%M')} — dentro da janela solar ({sol_inicio.strftime('%H:%M')}–{sol_fim.strftime('%H:%M')})\n"
-                                f"▸ {config.MAX_TENTATIVAS_SOCKET} tentativas falharam\n"
-                                f"▸ Verifique a rede e o cabo do datalogger\n"
-                                f"▸ Possível travamento do LSW-3"
-                            ),
-                            cooldown_s=1800,
-                        )
-                    time.sleep(config.INTERVALO_NOTURNO_S)
-
-        except V5FrameError as e:
-            logger.error("Erro de frame SolarmanV5: %s. Tentando novamente...", str(e))
-            time.sleep(5)
-
         except Exception as e:
-            logger.exception("Erro crítico no loop do collector: %s", str(e))
+            logger.exception("Erro no loop do collector: %s: %r", type(e).__name__, e)
             time.sleep(10)
-
-        finally:
-            if modbus is not None and not manter_conexao:
-                _fechar(modbus)
-                modbus = None
 
 
 if __name__ == "__main__":

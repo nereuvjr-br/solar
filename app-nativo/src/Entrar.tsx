@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { entrar, Falhou, ondeEstou } from "./api";
+import { entrar, Falhou, ondeEstou, pinRecusado } from "./api";
 import { useMargens } from "./margens";
 import { COR } from "./ui";
 
-export function Entrar({ aoEntrar }: { aoEntrar: () => void }) {
+/** motivo = por que o aplicativo voltou a pedir o PIN */
+export function Entrar({ aoEntrar, motivo }: { aoEntrar: () => void; motivo?: string | null }) {
   const { top, bottom } = useMargens();
   const [login, setLogin] = useState("");
   const [pin, setPin] = useState("");
@@ -21,7 +22,7 @@ export function Entrar({ aoEntrar }: { aoEntrar: () => void }) {
       aoEntrar();
     } catch (e) {
       setErro(e instanceof Falhou ? e.message : "Não deu certo. Tente de novo.");
-      setPin("");
+      if (pinRecusado(e)) setPin(""); // sem rede, o que foi digitado continua lá para tentar de novo
     } finally {
       setIndo(false);
     }
@@ -33,7 +34,7 @@ export function Entrar({ aoEntrar }: { aoEntrar: () => void }) {
         <View style={s.cartao}>
           <View style={s.marca}><Text style={{ fontSize: 26 }}>☀️</Text></View>
           <Text style={s.titulo}>Deye Bridge</Text>
-          <Text style={s.sub}>Entre para ver a usina</Text>
+          <Text style={s.sub}>{motivo ?? "Entre para ver a usina"}</Text>
           <Text style={s.rotulo}>Usuário</Text>
           <TextInput style={s.campo} value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} placeholderTextColor={COR.apagado} />
           <Text style={s.rotulo}>PIN</Text>

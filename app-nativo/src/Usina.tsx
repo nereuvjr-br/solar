@@ -4,22 +4,24 @@ import { Text, View } from "react-native";
 
 import { api } from "./api";
 import { useDados } from "./dados";
-import { num, reais } from "./formato";
-import { COR, Barra, Botao, Campo, Cartao, Chave, Indicador, Medidas, Tela, Texto, Vazio, Voltar } from "./ui";
+import { dataBR, num, reais } from "./formato";
+import { Idade, usePuxar, type Busca } from "./graficos";
+import { COR, Barra, Botao, Campo, Cartao, Chave, CopiaDe, Indicador, Medidas, Tela, Texto, Vazio, Voltar } from "./ui";
 import type { FaturasResumo, Usina as DadosUsina } from "./tipos";
 
-const dataBR = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 const LIMITE_13KW = 13000, LIMITE_15KW = 15000;
 
 export function Usina({ aoVoltar }: { aoVoltar: () => void }) {
-  const usina = useDados(api.usina, 300_000);
-  const faturas = useDados(api.faturas, 600_000);
+  const usina = useDados(api.usina, 300_000, "usina");
+  const faturas = useDados(api.faturas, 600_000, "faturas");
+  const puxar = usePuxar(usina.recarregar, faturas.recarregar);
   const u = usina.dados;
-  const tela = (c: React.ReactNode) => <Tela titulo="Usina" direita={<Voltar aoVoltar={aoVoltar} />} aoAtualizar={() => void usina.recarregar()} atualizando={usina.carregando}>{c}</Tela>;
+  const tela = (c: React.ReactNode) => <Tela titulo="Usina" direita={<Voltar aoVoltar={aoVoltar} />} {...puxar}>{c}</Tela>;
   if (!u) return tela(<Vazio>{usina.erro ?? "Carregando…"}</Vazio>);
   const abaixo = (u.desempenho_pct ?? 100) < 95;
   return tela(
     <>
+      <CopiaDe quando={usina.quando} erro={usina.erro} />
       <Texto suave>{u.placas} placas de {u.placa_wp} W ({num(u.kwp, 2)} kWp), inversor de {num(u.inversor_w / 1000)} kW, ligada em {dataBR(u.inicio)}</Texto>
       <Indicador rotulo="Gerado em relação ao projeto" valor={num(u.desempenho_pct, 1)} unidade="%" cor={abaixo ? COR.solar : COR.verde} pct={u.desempenho_pct}>
         <Texto pequeno suave>{u.dias} dias de operação</Texto>
@@ -32,7 +34,7 @@ export function Usina({ aoVoltar }: { aoVoltar: () => void }) {
         ]} />
       </Cartao>
       <Diagnostico u={u} />
-      <Simulador u={u} f={faturas.dados ?? undefined} />
+      <Simulador u={u} faturas={faturas} />
     </>,
   );
 }
@@ -56,7 +58,8 @@ function Diagnostico({ u }: { u: DadosUsina }) {
   );
 }
 
-function Simulador({ u, f }: { u: DadosUsina; f?: FaturasResumo }) {
+function Simulador({ u, faturas }: { u: DadosUsina; faturas: Busca<FaturasResumo> }) {
+  const f = faturas.dados;
   const [placas, setPlacas] = useState(u.placas);
   const [corrigida, setCorrigida] = useState(true);
   const [custo, setCusto] = useState("");
@@ -88,7 +91,8 @@ function Simulador({ u, f }: { u: DadosUsina; f?: FaturasResumo }) {
   return (
     <>
       <Cartao titulo="Cenários de geração média por mês"
-        nota={necessidade != null ? `O consumo médio das casas é de cerca de ${num(necessidade)} kWh por mês (rede + uso direto estimado).` : "Importe as faturas para comparar com o consumo das casas."}>
+        nota={necessidade != null ? `O consumo médio das casas é de cerca de ${num(necessidade)} kWh por mês (rede + uso direto estimado).` : f ? "Adicione as contas de luz na aba Contas para comparar com o consumo das casas." : undefined}>
+        <Idade q={faturas} />
         {cenarios.map(([nome, kwh], i) => (
           <View key={nome} style={{ gap: 3, marginTop: 4 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>

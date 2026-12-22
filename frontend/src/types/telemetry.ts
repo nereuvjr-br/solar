@@ -246,6 +246,8 @@ export interface Fatura {
   cip_rs: number;
   bandeira_rs: number;
   encargos_rs: number;
+  /** Cobranças que o leitor da conta não conhece */
+  outros_rs: number;
   saldo_kwh: number | null;
   pago_cheio_kwh: number;
   economia_rs: number;
@@ -256,6 +258,15 @@ export interface Fatura {
   autoconsumo_kwh: number | null;
 }
 
+/** Resposta do envio de um PDF: os números lidos e o que não deu para conferir */
+export interface FaturaLida extends Pick<Fatura, "uc" | "cidade" | "papel" | "referencia" | "vencimento"
+  | "valor_total" | "consumo_kwh" | "compensado_kwh" | "injetado_kwh" | "saldo_kwh"> {
+  salva: boolean;
+  nova: boolean;
+  unidade_nova: boolean;
+  avisos: string[];
+}
+
 export interface FaturasResumo {
   unidades: { uc: string; papel: Fatura["papel"]; cidade: string }[];
   faturas: Fatura[];
@@ -264,7 +275,7 @@ export interface FaturasResumo {
     meses: string[];
     injetado_kwh: number; consumo_kwh: number; compensado_kwh: number; pago_cheio_kwh: number;
     pago_rs: number; economia_rs: number; ajuste_gd_rs: number; cip_rs: number;
-    encargos_rs: number; energia_rs: number;
+    encargos_rs: number; outros_rs: number; energia_rs: number;
   };
   consumo_medio_mes: number | null;
   injetado_medio_mes: number | null;

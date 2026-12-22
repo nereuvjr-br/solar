@@ -51,14 +51,15 @@ export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[]
       });
     }
 
-    if (d.status_code === 3) {
+    // Os mesmos códigos do servidor (collector.py): 3 e 5 são defeito; 0, 1 e 2 são os normais
+    if ([3, 5].includes(d.status_code)) {
       alerts.push({
         id: "fault", severity: "critical",
         title: "O inversor está com defeito",
         message: "Ele avisou que encontrou uma falha. Anote o que aparece no visor e chame o instalador.",
-        detalhe: "Status 3 (Fault)",
+        detalhe: `Status ${d.status_code} (Fault)`,
       });
-    } else if (![0, 1, 2, 4].includes(d.status_code)) {
+    } else if (![0, 1, 2].includes(d.status_code)) {
       alerts.push({
         id: "fault_unknown", severity: "warning",
         title: "O inversor enviou um aviso que não reconhecemos",
@@ -123,7 +124,8 @@ export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[]
     // A rede só é avaliada com o inversor gerando; em repouso as medidas não valem
     const gerando = d.p_pv1 + d.p_pv2 > 50 || d.status_code === 2;
     const v = d.v_l1 ?? 0;
-    if (gerando && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
+    // Fora da rede o inversor não gera, então com sol firme não dá para exigir "gerando" aqui
+    if ((gerando || solFirme) && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
       alerts.push({
         id: "v_grid_off", severity: "critical",
         title: "O inversor está desligado da rede",

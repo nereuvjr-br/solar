@@ -1,35 +1,36 @@
 // Mais: quem está logado, o endereço em uso, a versão do aplicativo, o PIN e a atualização.
 import * as Application from "expo-application";
 import { useState } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput } from "react-native";
 
 import { desligarTarefa } from "./tarefa";
-import { atualizar, type VersaoPublicada, versaoNova } from "./atualizar";
+import type { Atualizacao, VersaoPublicada } from "./atualizar";
 import { api, escolherEndereco, Falhou, guardarPin, ondeEstou, sair } from "./api";
+import { aoMudarFila, filaAtual, limparFila } from "./envio";
 import type { Eu } from "./tipos";
 import { COR, Cartao, Tela, Texto, Voltar } from "./ui";
 
-export function Conta({ eu, nova, aoSair, aoVoltar }: { eu: Eu; nova: VersaoPublicada | null; aoSair: () => void; aoVoltar: () => void }) {
+/** As contas em PDF escolhidas por quem saiu não ficam para quem entrar depois. Se uma está sendo guardada, a lista some assim que ela terminar. */
+function esvaziarFila() {
+  limparFila();
+  if (filaAtual().fazendo !== "guardando") return;
+  const fim = aoMudarFila(() => { if (!filaAtual().fazendo) { fim(); limparFila(); } });
+}
+
+export function Conta({ eu, atualizacao, aoSair, aoVoltar }: { eu: Eu; atualizacao: Atualizacao; aoSair: () => void; aoVoltar: () => void }) {
+  const { nova, procurando, baixando, pct, erro: erroAtualizar } = atualizacao;
   const [onde, setOnde] = useState(ondeEstou());
-  const [procurando, setProcurando] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [baixando, setBaixando] = useState(false);
   const [pin, setPin] = useState({ atual: "", novo: "", repetir: "" });
   const [pinMsg, setPinMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 
   async function procurar() {
-    setProcurando(true);
     setMsg(null);
-    const v = await versaoNova();
-    setProcurando(false);
-    if (!v) setMsg("Você já está com a versão mais nova.");
-    else await instalar(v);
+    const c = await atualizacao.procurar();
+    if (c.estado === "nova") await instalar(c.versao);
+    else setMsg(c.estado === "em dia" ? "Você já está com a versão mais nova." : "Não consegui verificar agora. Confira a internet e tente de novo.");
   }
-  async function instalar(v: VersaoPublicada) {
-    setBaixando(true);
-    try { await atualizar(v); } catch { setMsg("Não deu para baixar a atualização. Tente de novo."); }
-    setBaixando(false);
-  }
+  const instalar = (v: VersaoPublicada) => { setMsg(null); return atualizacao.instalar(v); };
   async function trocarPin() {
     const { atual, novo, repetir } = pin;
     if (!/^\d{6}$/.test(novo)) { setPinMsg({ ok: false, texto: "O PIN novo precisa ter 6 números." }); return; }
@@ -44,7 +45,7 @@ export function Conta({ eu, nova, aoSair, aoVoltar }: { eu: Eu; nova: VersaoPubl
     }
   }
   const pergunta = () => Alert.alert("Sair?", "Você vai precisar do usuário e do PIN para entrar de novo.", [
-    { text: "Cancelar", style: "cancel" }, { text: "Sair", style: "destructive", onPress: () => void desligarTarefa().then(sair).then(aoSair) },
+    { text: "Cancelar", style: "cancel" }, { text: "Sair", style: "destructive", onPress: () => void desligarTarefa().then(sair).then(() => { esvaziarFila(); aoSair(); }) },
   ]);
 
   return (
@@ -63,6 +64,8 @@ export function Conta({ eu, nova, aoSair, aoVoltar }: { eu: Eu; nova: VersaoPubl
         <Pressable style={s.botao} onPress={() => (nova ? void instalar(nova) : void procurar())} disabled={procurando || baixando}>
           {procurando || baixando ? <ActivityIndicator color="#000" /> : <Text style={s.botaoTexto}>{nova ? "Atualizar agora" : "Procurar atualização"}</Text>}
         </Pressable>
+        {baixando ? <Texto pequeno suave>Baixando a atualização…{pct != null ? ` ${pct}%` : ""}</Texto> : null}
+        {!baixando && erroAtualizar ? <Texto pequeno cor={COR.vermelho}>{erroAtualizar}</Texto> : null}
         {msg ? <Texto pequeno suave>{msg}</Texto> : null}
       </Cartao>
 

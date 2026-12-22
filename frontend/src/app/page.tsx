@@ -79,8 +79,8 @@ export default function InicioPage() {
             <p>O esperado até o fim de hoje é {num(usina.mes.previsto_kwh)} kWh.</p>
             {!usina.mes.desde.endsWith("-01") && <p>Contando desde {diaCurto(usina.mes.desde)}, quando o painel começou a medir.</p>}
           </>} />
-        <Indicador rotulo="Dinheiro economizado" valor={faturas?.faturas.length ? reais(faturas.totais.economia_rs) : "–"} cor="text-emerald-400"
-          nota={faturas?.faturas.length
+        <Indicador rotulo="Dinheiro economizado" valor={faturas?.totais.meses.length ? reais(faturas.totais.economia_rs) : "–"} cor="text-emerald-400"
+          nota={faturas?.totais.meses.length
             ? <p>Somando as contas de {mesCurto(faturas.totais.meses[0])} a {mesCurto(faturas.totais.meses.at(-1)!)}.</p>
             : <Link href="/contas" className={link}>Importe as contas de luz para calcular</Link>} />
       </div>
@@ -134,7 +134,7 @@ function Agora({ d, avisos, nowSolar, inversorW, nascer }: {
   const antiga = (d.delta_s ?? 0) > 900;
 
   const s = semDados ? { icone: <WifiOff size={34} />, cor: "text-red-300 bg-red-500/15", titulo: "Sem notícias da usina", texto: "O painel não está recebendo dados do inversor. Veja o aviso abaixo." }
-    : d.status_code === 3 ? { icone: <XCircle size={34} />, cor: "text-red-300 bg-red-500/15", titulo: "O inversor está com defeito", texto: "A usina precisa de atenção. Veja o aviso abaixo." }
+    : avisos.some((a) => a.id === "fault") ? { icone: <XCircle size={34} />, cor: "text-red-300 bg-red-500/15", titulo: "O inversor está com defeito", texto: "A usina precisa de atenção. Veja o aviso abaixo." }
     : gerando && !antiga ? {
         icone: w >= inversorW * 0.25 ? <Sun size={34} /> : <CloudSun size={34} />,
         cor: "text-solar-400 bg-solar-500/15",

@@ -60,6 +60,8 @@ export interface Fatura {
   referencia: string;
   papel: "geradora" | "recebedora";
   cidade: string;
+  leitura_inicio: string | null;
+  leitura_fim: string | null;
   dias: number | null;
   vencimento: string;
   valor_total: number;
@@ -72,16 +74,47 @@ export interface Fatura {
   cip_rs: number;
   bandeira_rs: number;
   encargos_rs: number;
+  /** cobranças que o servidor não reconheceu (falta nas contas lidas antes de existir) */
+  outros_rs?: number | null;
   pago_cheio_kwh: number;
   economia_rs: number;
   energia_rs: number;
   saldo_kwh: number | null;
+  /** só da geradora: o que foi para a outra casa, o que as placas geraram e o que a casa usou direto delas */
+  sobra_kwh: number | null;
+  geracao_kwh: number | null;
+  autoconsumo_kwh: number | null;
+  /** só da recebedora: o crédito novo que chegou no mês */
+  recebido_kwh: number | null;
+}
+
+/** O que o servidor leu de um PDF (POST /faturas). Com salvar=false, salva vem false e nada foi gravado. */
+export interface FaturaLida {
+  salva: boolean;
+  /** false = já existia uma conta desta casa neste mês (salvar substitui) */
+  nova: boolean;
+  /** true = a primeira conta desta unidade: vale perguntar antes de salvar */
+  unidade_nova: boolean;
+  uc: string;
+  cidade: string;
+  papel: Fatura["papel"];
+  referencia: string;
+  vencimento: string | null;
+  valor_total: number;
+  consumo_kwh: number | null;
+  compensado_kwh: number | null;
+  injetado_kwh: number | null;
+  saldo_kwh: number | null;
+  /** frases prontas para mostrar */
+  avisos: string[];
 }
 
 export interface FaturasResumo {
   unidades: { uc: string; papel: Fatura["papel"]; cidade: string }[];
   faturas: Fatura[];
+  historico: { uc: string; referencia: string; kwh: number }[];
   totais: {
+    /** os meses completos (a conta de todas as casas); pode vir vazia */
     meses: string[];
     injetado_kwh: number; consumo_kwh: number; compensado_kwh: number; pago_cheio_kwh: number;
     pago_rs: number; economia_rs: number; ajuste_gd_rs: number; cip_rs: number; encargos_rs: number; energia_rs: number;
@@ -100,8 +133,19 @@ export interface AvisoServidor {
   title: string;
   message: string;
   resolved: boolean;
+  resolved_at?: string | null;
   lido: boolean;
+  lido_at?: string | null;
+  /** a última vez que o problema se repetiu e quantas vezes foram (ausentes em servidor antigo) */
+  ultima_vez?: string | null;
+  ocorrencias?: number;
 }
+
+/** GET /alertas. banco_id muda se o banco do servidor for recriado; maior_id é o id do aviso mais novo (0 = nenhum). */
+export interface RespostaAvisos { alertas: AvisoServidor[]; total_nao_lidos: number; banco_id: string; maior_id: number }
+
+/** GET /sol: horas locais "HH:MM". firme_das e firme_ate = quando o sol já basta para cobrar leitura do inversor. */
+export interface Sol { dia: string; nascer: string; por: string; firme_das: string; firme_ate: string; latitude: number; longitude: number }
 
 export interface Eu { id: number; login: string; master: boolean }
 export interface Historico { count: number; data: Leitura[] }

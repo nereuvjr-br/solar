@@ -8,6 +8,7 @@ export const COR = {
   recebedora: "#d95926",
   sobra:      "#199e70",
   neutro:     "#94a3b8",
+  outras:     "#a78bfa",
   grade:      "#1e293b",
   eixo:       "#94a3b8",
   fundo:      "#0f172a",

@@ -10,7 +10,28 @@ usuário master, a configuração e os usuários. Os **avisos chegam como notifi
   Os dois endereços ficam em `producao.json`.
 - Avisos: com o aplicativo aberto, pergunta ao servidor a cada minuto; fechado, uma tarefa em segundo plano (WorkManager) faz o
   mesmo a cada 15 minutos, o mínimo do Android. Não é instantâneo. Push de verdade exigiria Firebase (não usado).
+  Um aviso grave que continua aberto toca de novo de dia, até a pessoa marcar como lido neste telefone. Também avisa se o servidor ficar sem responder. O que toca, o horário de
+  silêncio e o resumo do dia ficam em Mais, Avisos no celular.
 - Atualização: ao abrir, lê `/aplicativo/versao.json` e oferece baixar `/aplicativo/deye-bridge.apk` (confere o sha256).
+
+## O que cada tela faz
+
+- **Início**: o que a usina está fazendo agora, o dinheiro economizado, o tempo e o sol na usina, a curva de hoje e os últimos dias.
+  Diz quando é noite, quando o telefone está sem conexão e quando o inversor parou de mandar dados: são coisas diferentes.
+  Os problemas em vigor são os da leitura mais recente e os que o servidor ainda tem em aberto, iguais no Painel e em Avisos.
+- **Painel**: todas as medidas, as curvas de qualquer dia, a geração por dia e por mês (o mês em curso é comparado com o esperado
+  para o mesmo número de dias), os gráficos e a tabela das contas, com filtro por casa e totais.
+- **Contas**: adiciona as contas de luz em PDF. O aplicativo mostra o que leu e só guarda depois que a pessoa confere. Dá para
+  remover uma conta e salvar tudo em planilha (CSV).
+- **Mais**: Histórico (um dia ou até 30 dias seguidos), Usina, Avisos no celular, Logs e Conta. O master também vê Usuários e
+  Configuração.
+- **Gráficos**: tocar ou arrastar para os lados mostra a hora e o valor. Onde faltou leitura a linha é interrompida.
+- **Atualizar**: puxar a tela para baixo busca de novo os dados dela.
+- **Sem internet**: abre com os últimos dados e diz de quando eles são. As cópias ficam só no telefone e somem ao tocar em Sair.
+- **Tempo**: a previsão vem do Open-Meteo, que recebe só a posição arredondada informada pelo servidor (`/sol`). Sem resposta, o
+  cartão não aparece.
+
+O servidor precisa ser atualizado **antes** do aplicativo: um servidor antigo guarda a conta em PDF sem esperar a pessoa conferir.
 
 ## Gerar e publicar
 
@@ -21,6 +42,7 @@ Precisa de Node 20+, JDK 17 e do Android SDK. A chave de assinatura fica **fora 
 cd app-nativo
 npm ci
 npm run typecheck
+npm test             # as contas, os avisos, as telas, a sessão e o envio das contas em PDF
 npm run apk          # gera android\app\build\outputs\apk\release\app-release.apk
 npm run publicar -- android/app/build/outputs/apk/release/app-release.apk
 ```
@@ -43,8 +65,11 @@ Observações do build no Windows:
 
 ```
 app-nativo/
-├── src/            # telas (Inicio, Completo, Contas, Avisos, Mais, Historico, Usina, Logs, Usuarios, Ajustes, Conta),
-│                   # api.ts (endereço, sessão, login automático), dados.ts (WebSocket + REST), tarefa.ts (avisos em segundo plano)
+├── src/            # telas (Inicio, Completo, Contas, Avisos, Mais, Historico, Usina, AvisosCelular, Logs, Usuarios, Ajustes, Conta),
+│                   # api.ts (endereço, sessão, login automático), dados.ts (WebSocket + REST), cache.ts (cópias para abrir sem rede),
+│                   # tarefa.ts e regrasAvisos.ts (avisos em segundo plano), faturas.ts e envio.ts (contas de luz), sol.ts,
+│                   # graficos.tsx e Calendario.tsx (desenhados aqui, sem módulo nativo)
+├── testes/         # testes das regras, das contas e do texto das telas (telas.mjs), no Node, sem telefone
 ├── plugins/        # requisitos (minSdk 26, sem R8), rede (http só na rede de casa), assinatura (chave do Deye Bridge)
 ├── scripts/        # construir.mjs, publicar.mjs
 ├── producao.json   # servidor, local e certificado_sha256

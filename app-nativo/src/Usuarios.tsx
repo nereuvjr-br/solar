@@ -5,18 +5,19 @@ import { Alert, Text, View } from "react-native";
 import { api, Falhou } from "./api";
 import { useDados } from "./dados";
 import type { Eu, Usuario } from "./tipos";
-import { COR, Botao, Campo, Cartao, Mensagem, Tela, Texto, Vazio, Voltar } from "./ui";
+import { COR, Botao, Campo, Cartao, CopiaDe, Mensagem, Tela, Texto, Vazio, Voltar } from "./ui";
 
 const erroDe = (e: unknown) => (e instanceof Falhou ? e.message : "Não deu certo. Tente de novo.");
 const quando = (u: Usuario) => (u.ultimo_acesso ? `Último login em ${u.ultimo_acesso.slice(8, 10)}/${u.ultimo_acesso.slice(5, 7)} às ${u.ultimo_acesso.slice(11, 16)}` : "Nunca entrou");
 
 export function Usuarios({ eu, aoVoltar }: { eu: Eu; aoVoltar: () => void }) {
-  const { dados, erro, carregando, recarregar } = useDados(api.usuarios);
+  const { dados, erro, quando: copiaDe, carregando, recarregar } = useDados(api.usuarios, 0, "usuarios");
   return (
     <Tela titulo="Usuários" direita={<Voltar aoVoltar={aoVoltar} />} aoAtualizar={() => void recarregar()} atualizando={carregando}>
       <Texto suave>Só você, como administrador, cria e exclui usuários. Os outros usam o resto do painel e trocam o próprio PIN.</Texto>
+      <CopiaDe quando={copiaDe} erro={erro} />
       <Cartao titulo="Quem tem acesso">
-        {erro ? <Mensagem ok={false} texto={erro} /> : !dados ? <Vazio>Carregando…</Vazio> : dados.usuarios.map((u) => (
+        {!dados ? <Vazio>{erro ?? "Carregando…"}</Vazio> : dados.usuarios.map((u) => (
           <Linha key={u.id} u={u} sou={u.id === eu.id} aoMudar={() => void recarregar()} />
         ))}
       </Cartao>

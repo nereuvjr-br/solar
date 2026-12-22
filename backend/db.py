@@ -10,10 +10,12 @@ Schema: tabela `telemetria_solar` com cobertura completa de:
 Usa WAL mode para suportar leitura (API) e escrita (Collector) simultâneas.
 """
 
+import secrets
 import sqlite3
 import logging
-from datetime import datetime, date
-from typing import Optional, List, Dict, Any
+import time
+from datetime import datetime, date, timedelta
+from typing import Optional, List, Dict, Any, Set
 
 from config import DB_PATH
 
@@ -41,6 +43,18 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _primeira_conexao() -> sqlite3.Connection:
+    """Num banco recém-criado, ligar o WAL falha na hora se outro container estiver fazendo o mesmo: tenta de novo."""
+    for _ in range(100):
+        try:
+            return get_connection()
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            time.sleep(0.1)
+    return get_connection()
+
+
 # ─── Inicialização do schema ──────────────────────────────────────────────────
 
 def init_db() -> None:
@@ -48,8 +62,11 @@ def init_db() -> None:
     Cria a tabela `telemetria_solar` e o índice de timestamp.
     Operação idempotente — seguro chamar múltiplas vezes.
     """
-    conn = get_connection()
+    conn = _primeira_conexao()
     try:
+        # Três containers chamam isto ao mesmo tempo: cada um espera a vez e, ao entrar, vê o que já foi feito
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS telemetria_solar (
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,7 +97,7 @@ def init_db() -> None:
 
                 -- Saúde / Status ─────────────────────────────────────────────
                 temp_inversor  REAL,    -- Temperatura interna (°C)
-                status_code    INTEGER  -- 0=Standby 1=Gerando 5=Falha
+                status_code    INTEGER  -- ver STATUS_DESCRICAO
             )
         """)
         conn.execute("""
@@ -108,17 +125,43 @@ def init_db() -> None:
                 resolved    INTEGER NOT NULL DEFAULT 0,
                 resolved_at DATETIME,
                 lido        INTEGER NOT NULL DEFAULT 0,
-                lido_at     DATETIME
+                lido_at     DATETIME,
+                ultima_vez  DATETIME,                    -- última confirmação do problema
+                ocorrencias INTEGER NOT NULL DEFAULT 1   -- quantas vezes começou (voltar em menos de 30 min conta aqui)
             )
         """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_alertas_ts
             ON alertas (timestamp DESC)
         """)
+        _migrar_alertas(conn)
+        # Identifica este banco: se ele for recriado, o celular percebe e recomeça a contagem dos avisos
+        conn.execute("INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('banco_id', ?)", (secrets.token_hex(8),))
         conn.commit()
         logger.info("Schema inicializado em: %s", DB_PATH)
     finally:
         conn.close()
+
+
+def _migrar_alertas(conn: sqlite3.Connection) -> None:
+    """Leva a tabela antiga (uma linha a cada 10 s do mesmo problema) para uma linha ativa por aviso."""
+    colunas = {r["name"] for r in conn.execute("PRAGMA table_info(alertas)")}
+    if "ultima_vez" not in colunas:
+        conn.execute("ALTER TABLE alertas ADD COLUMN ultima_vez DATETIME")
+    if "ocorrencias" not in colunas:
+        conn.execute("ALTER TABLE alertas ADD COLUMN ocorrencias INTEGER NOT NULL DEFAULT 1")
+    # Das repetidas fica ativa só a mais nova; as outras terminaram quando a seguinte foi gravada
+    conn.execute("""
+        UPDATE alertas SET resolved = 1, resolved_at = timestamp
+        WHERE resolved = 0 AND id NOT IN (SELECT MAX(id) FROM alertas WHERE resolved = 0 GROUP BY alert_id)
+    """)
+    # "Sobrecorrente" virou i_pvN_limite: ninguém mais encerraria os avisos com o nome antigo
+    conn.execute("""
+        UPDATE alertas SET resolved = 1, resolved_at = timestamp
+        WHERE resolved = 0 AND alert_id IN ('i_pv1_crit', 'i_pv2_crit')
+    """)
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_alerta_ativo ON alertas (alert_id) WHERE resolved = 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_alertas_tipo ON alertas (alert_id, id)")
 
 
 # ─── Configurações ────────────────────────────────────────────────────────────
@@ -298,35 +341,72 @@ def obter_resumo_dia(dia: Optional[str] = None) -> Dict[str, Any]:
 
 # ─── Alertas ──────────────────────────────────────────────────────────────────
 
+PESO = {"info": 0, "warning": 1, "critical": 2}
+REABRIR = timedelta(minutes=30)
+_FORMATO = "%Y-%m-%d %H:%M:%S"
+
+
 def inserir_alerta(
     alert_id: str,
     severity: str,
     title: str,
     message: str,
+    continua: bool = False,
 ) -> int:
-    """Registra um novo alerta no banco. Retorna o id gerado."""
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    """
+    Registra um aviso e retorna o id da linha. Só existe uma linha ativa por alert_id:
+      - se já está ativo, atualiza a linha (`continua` = o mesmo problema segue, não conta como outra vez);
+      - se foi resolvido há menos de 30 min, reabre a mesma linha;
+      - se ficou mais grave, encerra a linha e cria outra: o id novo é o que faz o celular tocar.
+    """
+    agora = datetime.now()
+    ts = agora.strftime(_FORMATO)
     conn = get_connection()
     try:
-        cur = conn.execute(
-            """
-            INSERT INTO alertas (timestamp, alert_id, severity, title, message)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (agora, alert_id, severity, title, message),
-        )
+        conn.execute("BEGIN IMMEDIATE")
+        ant = conn.execute(
+            "SELECT * FROM alertas WHERE alert_id = ? ORDER BY resolved, id DESC LIMIT 1", (alert_id,)
+        ).fetchone()
+        ativo = ant is not None and not ant["resolved"]
+        recente = ativo or (ant is not None and (ant["resolved_at"] or "") > (agora - REABRIR).strftime(_FORMATO))
+        diferenca = PESO.get(severity, 0) - PESO.get(ant["severity"], 0) if ant else 0
+
+        if recente and diferenca <= 0:
+            if ativo and diferenca < 0:  # o texto do caso mais grave continua valendo
+                severity, title, message = ant["severity"], ant["title"], ant["message"]
+            conn.execute(
+                """
+                UPDATE alertas SET severity = ?, title = ?, message = ?, ultima_vez = ?,
+                                   ocorrencias = ocorrencias + ?, resolved = 0, resolved_at = NULL,
+                                   lido    = CASE WHEN resolved THEN 0    ELSE lido    END,
+                                   lido_at = CASE WHEN resolved THEN NULL ELSE lido_at END
+                WHERE id = ?
+                """,
+                (severity, title, message, ts, 0 if ativo and continua else 1, ant["id"]),
+            )
+            novo = ant["id"]
+        else:
+            if ativo:
+                conn.execute("UPDATE alertas SET resolved = 1, resolved_at = ? WHERE id = ?", (ts, ant["id"]))
+            novo = conn.execute(
+                """
+                INSERT INTO alertas (timestamp, alert_id, severity, title, message, ultima_vez)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (ts, alert_id, severity, title, message, ts),
+            ).lastrowid
         conn.commit()
-        return cur.lastrowid
+        return novo
     finally:
         conn.close()
 
 
-def resolver_alerta(alert_id: str) -> None:
-    """Marca como resolvido o alerta ativo mais recente do tipo alert_id."""
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def resolver_alerta(alert_id: str) -> int:
+    """Marca como resolvido o alerta ativo do tipo alert_id. Retorna quantas linhas mudou."""
+    agora = datetime.now().strftime(_FORMATO)
     conn = get_connection()
     try:
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE alertas SET resolved = 1, resolved_at = ?
             WHERE alert_id = ? AND resolved = 0
@@ -334,6 +414,28 @@ def resolver_alerta(alert_id: str) -> None:
             (agora, alert_id),
         )
         conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
+def alertas_ativos() -> Set[str]:
+    """Os alert_id que estão ativos agora."""
+    conn = get_connection()
+    try:
+        return {r["alert_id"] for r in conn.execute("SELECT alert_id FROM alertas WHERE resolved = 0")}
+    finally:
+        conn.close()
+
+
+def alerta_no_dia(alert_id: str, dia: date) -> bool:
+    """Diz se este aviso já foi criado neste dia (para os que só saem uma vez por dia)."""
+    conn = get_connection()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM alertas WHERE alert_id = ? AND timestamp >= ? AND timestamp < ? LIMIT 1",
+            (alert_id, dia.isoformat(), (dia + timedelta(days=1)).isoformat()),
+        ).fetchone() is not None
     finally:
         conn.close()
 
@@ -342,20 +444,42 @@ def obter_alertas(
     apenas_nao_lidos: bool = False,
     apenas_ativos: bool = False,
     limite: int = 100,
+    depois_de: Optional[int] = None,
+    ids: Optional[List[int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Retorna alertas ordenados do mais recente ao mais antigo."""
+    """
+    Retorna alertas do mais recente ao mais antigo.
+    Com `depois_de` ou `ids`, vêm em ordem de id (o celular pergunta o que há de novo desde o último que viu).
+    """
     query = "SELECT * FROM alertas WHERE 1=1"
     params: list = []
     if apenas_nao_lidos:
         query += " AND lido = 0"
     if apenas_ativos:
         query += " AND resolved = 0"
-    query += " ORDER BY timestamp DESC LIMIT ?"
+    if depois_de is not None:
+        query += " AND id > ?"
+        params.append(depois_de)
+    if ids is not None:
+        query += f" AND id IN ({','.join('?' * len(ids))})"
+        params.extend(ids)
+    query += " ORDER BY timestamp DESC, id DESC LIMIT ?" if depois_de is None and ids is None else " ORDER BY id LIMIT ?"
     params.append(limite)
     conn = get_connection()
     try:
         rows = conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def situacao_alertas() -> Dict[str, Any]:
+    """Qual é este banco e o maior id de alerta: com isso o celular percebe se o banco foi recriado ou restaurado."""
+    conn = get_connection()
+    try:
+        banco = conn.execute("SELECT valor FROM configuracoes WHERE chave = 'banco_id'").fetchone()
+        maior = conn.execute("SELECT MAX(id) FROM alertas").fetchone()[0]
+        return {"banco_id": banco[0] if banco else None, "maior_id": maior or 0}
     finally:
         conn.close()
 

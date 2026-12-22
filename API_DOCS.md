@@ -248,6 +248,28 @@ Testa a conexão com o servidor WebSocket configurado.
 
 ## 4. Sistema
 
+### `GET /v1/sol`
+Nascer e pôr do sol de hoje e o período de sol firme, no horário do servidor. É calculado a partir da data e da posição, sem internet.
+
+- **Tags:** Sistema
+- **Autenticação:** Requerida (sessão)
+
+**Resposta de Sucesso (200 OK):**
+```json
+{
+  "dia": "2026-12-21",
+  "nascer": "05:03",
+  "por": "17:40",
+  "firme_das": "06:03",
+  "firme_ate": "16:55",
+  "latitude": -8.0,
+  "longitude": -35.0
+}
+```
+*Nota: `firme_das` é o nascer + 60 min e `firme_ate` é o pôr - 45 min. Nesse período a usina tem de estar gerando; fora dele, o silêncio do inversor é normal. A posição vem arredondada em 1 casa.*
+
+---
+
 ### `GET /v1/ping`
 Retorna o estado básico da API para teste de conectividade (Health Check).
 
@@ -261,3 +283,73 @@ Retorna o estado básico da API para teste de conectividade (Health Check).
   "server_time": "2026-02-23T14:35:22.123456"
 }
 ```
+
+---
+
+## Alertas
+
+Os alertas são criados pelo coletor (e pelo vigia da API, quando o coletor para). Cada `alert_id` tem no máximo **uma linha ativa**:
+
+- o mesmo problema continuando só atualiza a linha (`message` e `ultima_vez`);
+- se ele volta menos de 30 minutos depois de resolvido, a mesma linha é reaberta e `ocorrencias` aumenta;
+- se fica mais grave, a linha antiga é encerrada e nasce outra, com id novo.
+
+| `alert_id` | Gravidade | Quando aparece |
+|---|---|---|
+| `fault` | critical | O inversor informou falha (código 3 ou 5) |
+| `fault_unknown` | warning | Código fora dos conhecidos (0, 1 e 2) por 1 min |
+| `sem_producao` | critical | Sol firme, placas acima de 150 V e saída abaixo de 50 W por 15 min |
+| `offline` | critical | 5 min sem o inversor responder, com sol firme |
+| `sem_dados` | critical | 15 min sem leitura nova, com sol firme e sem `offline` aberto (o coletor parou) |
+| `temp_crit` / `temp_warn` | critical / warning | 75 °C / 65 °C ou mais por 1 min |
+| `v_grid_low` / `v_grid_high` / `freq` | warning | Rede fora do normal por 1 min, com o inversor gerando |
+| `i_pv1_limite` / `i_pv2_limite` | warning | Corrente no limite da entrada (sol desperdiçado); um por dia |
+| `disco_cheio` | warning | Menos de 10% ou de 5 GB livres no servidor; um por dia |
+| `fora_do_ar` | info | O sistema ficou desligado com sol firme; já nasce resolvido |
+
+Com um `intervalo_normal` maior que o padrão (2 s), o aviso de uma medida sai na primeira leitura depois do tempo indicado.
+
+### `GET /v1/alertas`
+
+- **Tags:** Alertas
+- **Autenticação:** Requerida (sessão)
+- **Parâmetros de Query:**
+  - `apenas_nao_lidos` e `apenas_ativos` (boolean, opcionais).
+  - `limite` (integer, opcional): Máximo de registros. Padrão: `100`. Máximo: `500`.
+  - `depois_de` (integer, opcional): Só os de id maior que este, inclusive resolvidos e lidos, em ordem crescente de id.
+  - `ids` (string, opcional): Só estes ids, separados por vírgula (até 50; ignora `limite`), em ordem crescente de id.
+  - Em `depois_de` e `ids`, um número negativo ou maior que 9223372036854775807 responde 422.
+
+**Resposta de Sucesso (200 OK):**
+```json
+{
+  "alertas": [
+    {
+      "id": 142,
+      "timestamp": "2026-12-21 14:54:10",
+      "alert_id": "offline",
+      "severity": "critical",
+      "title": "Sem comunicação com o inversor",
+      "message": "O sol já está firme e o inversor não responde há mais de 5 minutos. ...",
+      "resolved": 1,
+      "resolved_at": "2026-12-21 15:01:22",
+      "lido": 0,
+      "lido_at": null,
+      "ultima_vez": "2026-12-21 15:00:40",
+      "ocorrencias": 1
+    }
+  ],
+  "total_nao_lidos": 1,
+  "banco_id": "9f2c4e7a1b3d5f60",
+  "maior_id": 142
+}
+```
+*Nota: `banco_id` identifica o banco de dados e `maior_id` é o maior id já criado (0 se não há nenhum). Se `banco_id` mudar ou `maior_id` diminuir, o banco foi recriado ou restaurado, e quem guarda o último id visto deve recomeçar. `ultima_vez` é nulo em registros antigos.*
+
+### Outras rotas
+
+| Rota | Corpo (JSON) | O que faz |
+|---|---|---|
+| `GET /v1/alertas/count` | | Quantos alertas não foram lidos |
+| `POST /v1/alertas/lido` | `ids` | Marca como lidos |
+| `POST /v1/alertas/lidos-todos` | | Marca todos como lidos |

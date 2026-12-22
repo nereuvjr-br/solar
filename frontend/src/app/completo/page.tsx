@@ -89,7 +89,7 @@ function Secao({ id, titulo, children }: { id: string; titulo: string; children:
 
 // ─── Agora ───────────────────────────────────────────────────────────────────
 
-const STATUS: Record<number, string> = { 0: "Em repouso", 1: "Verificando a rede", 2: "Gerando", 3: "Com defeito", 4: "Atualizando" };
+const STATUS: Record<number, string> = { 0: "Em repouso", 1: "Verificando a rede", 2: "Gerando", 3: "Com defeito", 4: "Atualizando", 5: "Com defeito" };
 
 /** Lista de medidas em pares nome/valor */
 function Medidas({ itens }: { itens: [string, string, string?][] }) {
@@ -327,6 +327,7 @@ const TotaisContas = memo(function TotaisContas({ r }: { r: FaturasResumo }) {
           ["Taxa dos fios", reais(t.ajuste_gd_rs)],
           ["Iluminação pública", reais(t.cip_rs)],
           ["Juros e multa", reais(t.encargos_rs)],
+          ...(t.outros_rs ? [["Outras cobranças", reais(t.outros_rs)] as [string, string]] : []),
         ]} />
       </Painel>
     </div>
@@ -357,6 +358,7 @@ const COLUNAS_FATURA: Coluna<Fatura>[] = [
   { grupo: "Como se chegou ao valor", nome: "Iluminação", valor: (f) => f.cip_rs, formato: rs, soma: true },
   { grupo: "Como se chegou ao valor", nome: "Bandeira", valor: (f) => f.bandeira_rs || null, formato: rs, soma: true },
   { grupo: "Como se chegou ao valor", nome: "Juros e multa", valor: (f) => f.encargos_rs || null, formato: rs, soma: true, atencao: true },
+  { grupo: "Como se chegou ao valor", nome: "Outras cobranças", valor: (f) => f.outros_rs || null, formato: rs, soma: true },
   { grupo: "Leitura", nome: "Dias", valor: (f) => f.dias },
   { grupo: "Leitura", nome: "Início", valor: (f) => f.leitura_inicio, formato: (v) => dataBR(String(v)) },
   { grupo: "Leitura", nome: "Fim", valor: (f) => f.leitura_fim, formato: (v) => dataBR(String(v)) },
