@@ -3,7 +3,7 @@ db.py — Camada de acesso ao banco de dados SQLite.
 
 Schema: tabela `telemetria_solar` com cobertura completa de:
   - Entrada DC (PV1 e PV2: tensão, corrente, potência calculada)
-  - Saída AC trifásica (L1, L2, L3: tensão e corrente)
+  - Saída AC (tensão e corrente; neste inversor, monofásico, só L1 tem valor)
   - Acumuladores (energia do dia, energia total histórica)
   - Saúde (temperatura, status code, fator de potência, frequência)
 

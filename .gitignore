@@ -37,6 +37,10 @@ ENV/
 solar.db
 solar.db-wal
 solar.db-shm
+# Cópias de segurança do banco (dados pessoais e senhas)
+copias/
+*.db.gz
+*.db.substituido-*
 
 # Logs locais
 *.log

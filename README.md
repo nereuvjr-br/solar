@@ -2,7 +2,7 @@
 
 Sistema Python para coleta **completa** de dados do inversor **Deye SUN-10K-G02P1-EU-AM2** via **Modbus TCP / SolarmanV5**, com persistência em SQLite e exposição via API REST (FastAPI v2).
 
-Captura: **DC** (PV1/PV2 — V, I, P calculada), **AC trifásico** (L1/L2/L3 — V, I), frequência, potência, fator de potência, acumuladores de energia e temperatura interna.
+Captura: **DC** (PV1/PV2 — V, I, P calculada), **AC monofásico** (L1 — V, I; L2 e L3 ficam em 0), frequência, potência, fator de potência, acumuladores de energia e temperatura interna.
 
 ---
 
@@ -115,7 +115,7 @@ Tabela: `telemetria_solar`
 | `e_dia` | REAL | Energia gerada no dia (kWh) |
 | `e_total` | REAL | Energia total histórica (kWh) |
 | `temp_inversor` | REAL | Temperatura interna (°C) |
-| `status_code` | INTEGER | 0=Standby 1=Gerando 5=Falha |
+| `status_code` | INTEGER | 0=Repouso 1=Verificando 2=Gerando 3 e 5=Falha |
 
 ---
 
@@ -125,9 +125,26 @@ Leituras em 3 blocos contíguos (minimiza transações TCP):
 
 | Bloco | Registradores | Conteúdo |
 |-------|--------------|----------|
-| A | 58 – 90 | Status (500), Temp (÷10), E_dia (÷10), E_total (÷10) |
-| B | 584 – 589 | V_PV1 (÷10), I_PV1 (÷10), V_PV2 (÷10), I_PV2 (÷10) |
-| C | 598 – 615 | V_L1–L3 (÷10), I_L1–L3 (÷10), F_grid (÷100), P_total, PF (÷1000) |
+| A | 58 – 90 | Status, E_dia (÷10), E_total (÷10), V_L1 (÷10), I_L1 (÷10), frequência (÷100), potência de saída (÷10), temperatura |
+| B | 109 – 112 | V_PV1 (÷10), I_PV1 (÷10), V_PV2 (÷10), I_PV2 (÷10) |
+| C | 596 – 615 | Saída AC de outros modelos; só é lido se algum registrador for configurado nele |
+
+### Dados do inversor (etiqueta do SUN-10K-G02P1-EU-AM2)
+
+| Dado | Valor | Onde o sistema usa |
+|------|-------|--------------------|
+| Potência de saída | 10 kW nominal, 11 kW no máximo | `USINA_INVERSOR_W`, `USINA_INVERSOR_MAX_W` |
+| Potência de placas | 13 kW no máximo (21 placas de 605 W) | `USINA_ENTRADA_MAX_W`, simulador |
+| Corrente por entrada | 26 A (curto: 39 A), 2 entradas | `USINA_I_MAX_MPPT_A`, aviso de sol desperdiçado |
+| Tensão das placas | 70 a 500 V para trabalhar, 550 V no máximo | texto do simulador |
+| Rede | monofásica, 220 V, 60 Hz, até 50 A | avisos de tensão: abaixo de 202 V ou acima de 238 V |
+| Temperatura | −25 a 60 °C **do ar em volta** | não é o limite do sensor interno (aviso em 65 °C, grave em 75 °C) |
+
+Lido no próprio inversor (registradores 27 a 30): ele se desliga da rede acima de 242 V, abaixo de 176 V e fora de 57,5 a 62 Hz. A
+tensão medida nele sobe com a geração, então passa dos 231 V que a ANEEL considera adequados no relógio sem que isso seja defeito.
+
+O simulador parte da média que a usina gera de verdade. Separar as strings nas duas entradas rende cerca de 3% (0 a 5%), calculado com as
+leituras de 19 a 22/12/2026; o valor fica em `USINA_GANHO_LIGACAO_PCT`, em `backend/config.py`.
 
 ---
 
@@ -198,6 +215,28 @@ Para sobrescrever o IP do inversor sem rebuildar:
 echo "INVERTER_IP=192.168.1.50" > .env
 docker compose up -d --build
 ```
+
+### Cópia de segurança
+
+A API copia o banco **todo dia, logo depois da meia-noite**, para a pasta `copias/` do servidor (mude com `COPIAS_DIR` no `.env`;
+o melhor é outro disco). Cada cópia é conferida antes de valer. Ficam os últimos 14 dias e a primeira de cada um dos últimos 12 meses.
+Se passar dois dias sem uma cópia boa, sai o aviso `copia_atrasada`.
+
+As cópias têm **contas de luz, usuários e senhas de acesso**: não as coloque em pasta pública. Elas não incluem o `.env` nem a chave
+que assina o aplicativo, que também precisam de cópia. Guarde uma em outro lugar: se o disco do servidor quebrar, a pasta `copias/` vai junto.
+
+```bash
+docker compose exec api python copia.py            # faz uma cópia agora (esta nunca é apagada sozinha)
+sudo ls -lh copias/                                # as cópias que existem
+sudo chown $USER copias                            # uma vez só: as próximas cópias ficam com o seu usuário, e não com o root
+
+# Restaurar: para tudo, troca o banco e liga de novo. O banco atual não é apagado, só muda de nome.
+docker compose stop api collector ws_server &&
+docker compose run --rm --no-deps api python copia.py restaurar solar-2026-12-22.db.gz &&
+docker compose up -d
+```
+
+Usuários e PINs também voltam ao que eram no dia da cópia: confira-os depois de restaurar.
 
 ---
 

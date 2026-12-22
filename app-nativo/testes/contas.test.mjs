@@ -58,6 +58,28 @@ test("o envio espera 90 s e não repete depois de estourar o prazo", async () =>
   assert.equal(envios().length, 1);
 });
 
+test("conexão que morreu calada: o que só lê desiste em 6 s e tenta de novo; quem é lento mesmo ainda tem 20 s", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const leituras = () => falso.pedidos.filter((p) => p.url.endsWith("/usina")).length;
+  let segunda = () => json({ placas: 17 });
+  falso.rede = async (url) => (!url.endsWith("/usina") ? json({}, 404) : leituras() === 1 ? new Promise(() => {}) : segunda());
+  let dados = null;
+  api.usina().then((d) => { dados = d; });
+  await respirar(); mock.timers.tick(5_900); await respirar();
+  assert.equal(leituras(), 1);
+  mock.timers.tick(200); await respirar();
+  assert.deepEqual([leituras(), dados], [2, { placas: 17 }]);
+
+  limpar(); falso.cofre.set("sessao-cookie", "sessao=boa");
+  let responder; segunda = () => new Promise((r) => { responder = r; });
+  falso.rede = async (url) => (!url.endsWith("/usina") ? json({}, 404) : leituras() === 1 ? new Promise(() => {}) : segunda());
+  dados = null;
+  api.usina().then((d) => { dados = d; });
+  await respirar(); mock.timers.tick(6_100); await respirar(); mock.timers.tick(18_000); await respirar();
+  responder(json({ placas: 21 })); await respirar();
+  assert.deepEqual(dados, { placas: 21 });
+});
+
 test("a frase e o código do servidor chegam inteiros à tela", async () => {
   falso.rede = async () => json({ detail: "O arquivo está protegido por senha." }, 423);
   await assert.rejects(api.lerFatura(pdf()), (e) => e instanceof Falhou && e.status === 423 && e.message === "O arquivo está protegido por senha.");

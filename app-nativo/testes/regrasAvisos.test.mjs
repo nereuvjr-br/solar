@@ -352,6 +352,15 @@ test("a mesma falta de leitura vista de outro jeito toma o lugar da anterior", a
   assert.equal((await checar(as(17, 11)))[0].titulo, "✅ Resolvido às 17:10");
 });
 
+test("tensão que passa de baixa para alta: o aviso novo toma o lugar do antigo, sem dizer que resolveu", async () => {
+  await checar();
+  abrir("v_grid_low", "warning", as(10, 1)); await checar(as(10, 2));
+  resolver("v_grid_low", as(10, 6)); abrir("v_grid_high", "warning", as(10, 6));
+  const l = await checar(as(10, 7));
+  assert.equal(l.length, 1);
+  assert.doesNotMatch(JSON.stringify(l), /Resolvido/);
+});
+
 test("servidor antigo, que grava uma linha a cada leitura: não toca a cada linha", async () => {
   await checar();
   const linha = (m, x) => srv.linhas.push({ id: srv.proximo++, timestamp: ts(as(12, m)), alert_id: "fault", severity: "critical", title: "Falha no Inversor", message: "Código 3\n▸ Reinicie", resolved: 0, resolved_at: null, lido: 0, ...x });
@@ -701,7 +710,7 @@ test("repetições do mesmo dia ficam juntas, com quantas vezes e o período", (
 });
 
 test("cada aviso do servidor tem título, explicação e o que fazer; um desconhecido usa o texto do servidor", () => {
-  for (const id of ["fault", "fault_unknown", "sem_producao", "offline", "sem_dados", "temp_crit", "temp_warn", "v_grid_low", "v_grid_high", "freq", "i_pv1_limite", "i_pv2_limite", "disco_cheio", "fora_do_ar"]) {
+  for (const id of ["fault", "fault_unknown", "sem_producao", "offline", "sem_dados", "temp_crit", "temp_warn", "v_grid_low", "v_grid_high", "freq", "i_pv1_limite", "i_pv2_limite", "disco_cheio", "copia_atrasada", "fora_do_ar"]) {
     const t = X.textoDe({ alert_id: id, title: "do servidor", message: "" });
     assert.ok(t.titulo && t.titulo !== "do servidor" && t.significa && t.fazer, id);
   }
@@ -719,6 +728,19 @@ test("inversor desligado da rede: com sol firme avisa mesmo sem gerar", () => {
   assert.deepEqual(ids({ status_code: 2 }, false), ["v_grid_off"], "gerando, vale a qualquer hora");
   assert.deepEqual(ids({ v_pv1: 100, v_pv2: 100 }, true), [], "sem sol nas placas não é problema");
   assert.deepEqual(ids({ v_l1: 220 }, true), []);
+});
+
+test("a tensão avisa antes dos 242 V em que o inversor se desliga, também com ele parado", () => {
+  const d = { delta_s: 5, status_code: 2, temp_inversor: 60.3, v_pv1: 300, v_pv2: 300, p_pv1: 2000, p_pv2: 2000, i_pv1: 6.7, i_pv2: 6.7, v_l1: 225, f_grid: 60, p_ativa_total: 3900, fator_potencia: 1 };
+  const avisos = (x) => avisosDaLeitura({ ...d, ...x }, true), ids = (x) => avisos(x).map((a) => a.id);
+  for (const v of [202, 225, 231, 238]) assert.deepEqual(ids({ v_l1: v }), [], `${v} V é normal aqui`);
+  assert.deepEqual(ids({ v_l1: 239.5 }), ["v_grid_high"]);
+  assert.deepEqual(ids({ v_l1: 239.5, status_code: 1, p_pv1: 0, p_pv2: 0, p_ativa_total: 0 }), ["v_grid_high"]);
+  assert.match(avisos({ v_l1: 239.5 })[0].texto, /se ela passar de 242 V/);
+  assert.equal(avisos({ v_l1: 239.5 })[0].detalhe, "239,5 V, aviso acima de 238 V");
+  assert.equal(avisos({ v_l1: 199 })[0].detalhe, "199,0 V, aviso abaixo de 202 V");
+  assert.deepEqual(avisosDaLeitura({ ...d, v_l1: 201, status_code: 0, p_pv1: 0, p_pv2: 0, p_ativa_total: 0, delta_s: 4 * 3600 }, false), [], "a última leitura do anoitecer não vale a noite toda");
+  assert.deepEqual(ids({ p_ativa_total: 3000, fator_potencia: 0.59 }), [], "o fator é calculado e oscila quando o sol muda depressa: não é aviso");
 });
 
 test("os códigos do inversor valem o mesmo que no servidor: 3 e 5 são defeito; 0, 1 e 2, normais", () => {

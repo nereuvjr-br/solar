@@ -52,8 +52,11 @@ services:
       - "127.0.0.1:8000:8000"                       # só no servidor; de fora, tudo passa pela porta 3000
     volumes:
       - solar_data:/data
+      # Cópias de segurança do banco, uma por dia (backend/copia.py). Têm dados pessoais e senhas de acesso.
+      - ${COPIAS_DIR:-./copias}:/copias
     environment:
       - DB_PATH=/data/solar.db
+      - COPIAS_DIR=/copias
       - TZ=${TZ:-America/Sao_Paulo}
       - API_HOST=0.0.0.0
       - API_PORT=8000

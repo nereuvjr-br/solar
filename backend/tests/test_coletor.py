@@ -95,22 +95,86 @@ def test_temperatura_sai_com_folga(mundo):
 
 def test_pico_curto_nao_avisa(mundo):
     """Uma leitura fora do normal por minuto não é um problema que dura."""
-    pico = lambda t: {"temp": 80.0, "v_l1": 260.0, "f_grid": 61.0, "i_pv1": 27.0} if t.second < 10 else {}
+    pico = lambda t: {"temp": 80.0, "v_l1": 241.0, "f_grid": 61.0, "i_pv1": 27.0} if t.second < 10 else {}
     mundo.rodar(hora(12), hora(12, 20), pico)
     assert mundo.alertas() == []
 
 
 def test_tensao_alta_e_depois_fora_da_rede(mundo):
-    """255 V por 3 min e o inversor desliga por 1 h: a tensão não fica ativa e a falta de geração vira um aviso só."""
+    """240 V por 3 min e falta luz por 1 h: a tensão não fica ativa, ninguém diz que voltou ao normal e a falta de geração vira um aviso só."""
     def cen(t):
-        return {"v_l1": 255.0} if t < hora(10, 3) else {"v_l1": 0.0, "p": 0, "i_pv1": 0, "status": 1}
-    mundo.rodar(hora(10), hora(11), cen)
+        return {"v_l1": 240.0} if t < hora(10, 3) else {"v_l1": 0.0, "p": 0, "i_pv1": 0, "status": 1}
+    mundo.com_telegram().rodar(hora(10), hora(11), cen)
     assert [(a["alert_id"], a["resolved"]) for a in mundo.alertas()] == [("v_grid_high", 1), ("sem_producao", 0)]
+    assert mundo.enviadas and not any("voltou" in m for m in mundo.enviadas)
 
 
 def test_tensao_baixa_toma_o_lugar_da_alta(mundo):
-    mundo.rodar(hora(10), hora(10, 7), lambda t: {"v_l1": 256.0 if t < hora(10, 5) else 190.0})
+    mundo.com_telegram().rodar(hora(10), hora(10, 7), lambda t: {"v_l1": 240.0 if t < hora(10, 5) else 190.0})
     assert [(a["alert_id"], a["resolved"]) for a in mundo.alertas()] == [("v_grid_high", 1), ("v_grid_low", 0)]
+    assert len(mundo.enviadas) == 2 and not any("voltou" in m for m in mundo.enviadas)
+
+
+def test_tensao_normal_com_a_usina_gerando(mundo):
+    """A própria usina empurra a tensão até perto de 237 V: acontece todo dia e não é aviso."""
+    mundo.rodar(hora(10), hora(10, 30), lambda t: {"v_l1": 237.0})
+    assert mundo.alertas() == []
+
+
+def liga_e_desliga(rua, por_kw):
+    """O inversor sobe 100 W por segundo, empurra a tensão da rua, desliga em 242 V e religa 190 s depois."""
+    estado = {"p": 0.0, "volta": None, "visto": None, "vezes": 0}
+
+    def cen(t):
+        passou = (t - estado["visto"]).total_seconds() if estado["visto"] else 0
+        estado["visto"] = t
+        if estado["volta"] and t < estado["volta"]:
+            return {"v_l1": rua, "p": 0, "i_pv1": 0.0, "status": 1}
+        estado["volta"] = None
+        estado["p"] = min(estado["p"] + 100 * passou, 8500)
+        v = rua + por_kw * estado["p"] / 1000
+        if v > 242:
+            estado.update(p=0.0, volta=t + timedelta(seconds=190), vezes=estado["vezes"] + 1)
+            return {"v_l1": rua, "p": 0, "i_pv1": 0.0, "status": 1}
+        return {"v_l1": v, "p": int(estado["p"]), "i_pv1": 20.0}
+    return cen, estado
+
+
+def test_desligamentos_seguidos_por_tensao_alta(mundo):
+    """Cada volta passa poucos segundos acima de 238 V e cada parada dura 3 min: o aviso tem de sair na primeira e ficar aberto."""
+    cen, estado = liga_e_desliga(rua=231.5, por_kw=1.3)
+    mundo.com_telegram().rodar(hora(10), hora(11), cen)
+    [a] = mundo.alertas()
+    assert estado["vezes"] >= 5
+    assert (a["alert_id"], a["severity"], a["resolved"]) == ("v_grid_high", "warning", 0)
+    assert quando(a["timestamp"]) < hora(10, 5)
+    assert "242 V" in a["message"] and "e ele parou de gerar" in mundo.enviadas[0]
+    assert not any("voltou" in m for m in mundo.enviadas)
+
+
+def test_tensao_alta_so_acaba_com_a_usina_gerando(mundo):
+    """Desligado, a tensão cai: não é o fim do problema. O fim é gerar por 3 min com ela normal."""
+    def cen(t):
+        if t < hora(10, 3):
+            return {"v_l1": 240.0}
+        return {"v_l1": 231.0, "p": 0, "i_pv1": 0.0, "status": 1} if t < hora(10, 13) else {"v_l1": 230.0}
+    mundo.com_telegram().rodar(hora(10), hora(10, 30), cen)
+    [a] = mundo.alertas()
+    assert hora(10, 1) <= quando(a["timestamp"]) < hora(10, 2)
+    assert hora(10, 16) <= quando(a["resolved_at"]) < hora(10, 17)
+    assert ["voltou ao normal" in m for m in mundo.enviadas] == [False, True]
+
+
+def test_parado_com_tensao_normal_nao_e_tensao_alta(mundo):
+    mundo.rodar(hora(10), hora(10, 14), lambda t: {"v_l1": 231.0} if t < hora(10, 2) else {"v_l1": 229.0, "p": 0, "i_pv1": 0.0})
+    assert mundo.alertas() == []
+
+
+def test_parado_com_a_rede_fora_do_normal_diz_o_motivo(mundo):
+    mundo.rodar(hora(10), hora(10, 30), lambda t: {"v_l1": 110.0, "p": 0, "i_pv1": 0.0, "status": 1})
+    [baixa, parada] = mundo.alertas()
+    assert (baixa["alert_id"], parada["alert_id"]) == ("v_grid_low", "sem_producao")
+    assert "tensão da rede está fora do normal" in parada["message"] and "instalador" not in parada["message"]
 
 
 def test_frequencia(mundo):

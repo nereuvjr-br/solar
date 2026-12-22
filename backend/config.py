@@ -72,11 +72,13 @@ MARGEM_SOLAR_MIN    = _int("MARGEM_SOLAR_MIN",     30)
 
 # ─── Banco de Dados ───────────────────────────────────────────────────────────
 DB_PATH = _str("DB_PATH", "solar.db")
+# Pasta das cópias de segurança (ver copia.py). Vazia = não faz cópias; o docker-compose.yml define.
+COPIAS_DIR = _str("COPIAS_DIR", "")
 
 # ─── API ──────────────────────────────────────────────────────────────────────
 API_HOST = _str("API_HOST", "0.0.0.0")
 API_PORT = _int("API_PORT", 8000)
-# A API confere se as leituras continuam chegando e se há espaço em disco (desligado nos testes)
+# A API confere as leituras e o espaço em disco e faz a cópia de segurança do dia (desligado nos testes)
 VIGIA_ENABLED = _bool("VIGIA_ENABLED", True)
 
 # ─── WebSocket Client (RPi → Nuvem) ───────────────────────────────────────────
@@ -91,8 +93,14 @@ SYSTEM_START_DATE = _str("SYSTEM_START_DATE", "2025-07-17")
 USINA_PLACAS       = _int  ("USINA_PLACAS",       17)
 USINA_PLACA_WP     = _int  ("USINA_PLACA_WP",     605)
 USINA_KWH_DIA      = _float("USINA_KWH_DIA",      44.57)   # geração prevista
-USINA_INVERSOR_W   = _int  ("USINA_INVERSOR_W",   10000)
-USINA_I_MAX_MPPT_A = _float("USINA_I_MAX_MPPT_A", 26.0)    # por entrada
+# Da etiqueta do inversor. Ela também diz: 70 a 500 V por entrada (550 V no máximo), curto de 39 A por entrada, saída de até 50 A
+USINA_INVERSOR_W     = _int  ("USINA_INVERSOR_W",     10000)  # nominal
+USINA_INVERSOR_MAX_W = _int  ("USINA_INVERSOR_MAX_W", 11000)
+USINA_ENTRADA_MAX_W  = _int  ("USINA_ENTRADA_MAX_W",  13000)  # potência de placas que ele aceita
+USINA_I_MAX_MPPT_A   = _float("USINA_I_MAX_MPPT_A",   26.0)   # por entrada
+# Quanto a mais a usina geraria com uma string em cada entrada. Calculado com as leituras de 19 a 22/12/2026 (8 e 9 placas em
+# paralelo): perto de 3%, podendo ir de 0 a 5%. O resto da diferença até o previsto tem outra causa.
+USINA_GANHO_LIGACAO_PCT = _float("USINA_GANHO_LIGACAO_PCT", 3.0)
 
 # ─── Telegram Notificações ────────────────────────────────────────────────────
 TELEGRAM_ENABLED    = _bool("TELEGRAM_ENABLED",    True)

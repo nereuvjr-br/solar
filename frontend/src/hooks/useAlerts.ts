@@ -16,13 +16,12 @@ export interface Alert {
 }
 
 const I_MAX_PV = 26;     // A — limite por entrada MPPT (Deye SUN-10K)
-const TEMP_WARN = 65;    // °C — temperatura elevada (zona de conforto até ~65°C)
-const TEMP_CRIT = 75;    // °C — risco de desligamento térmico (spec Deye SUN-10K)
-const V_GRID_MIN = 200;  // V — sub-tensão
-const V_GRID_MAX = 253;  // V — sobre-tensão (EN 50160: 230V ±10%)
+const TEMP_WARN = 65;    // °C dentro do inversor; ele passa de 60 em dia normal
+const TEMP_CRIT = 75;    // °C dentro do inversor (os 60 °C da etiqueta são do ar em volta)
+// Rede de 220 V. O inversor se desliga em 242 V: o aviso tem de vir antes. Os mesmos números do collector.py.
+export const V_GRID_MIN = 202, V_GRID_MAX = 238, V_DESLIGA = 242;
 const F_GRID_MIN = 59.5; // Hz — tolerância ±0.5 Hz (padrão ANEEL/ONS: 60 Hz)
 const F_GRID_MAX = 60.5; // Hz
-const PF_MIN    = 0.85;  // fator de potência baixo
 const STALE_WARN_S = 360;  // s — intervalo noturno é 300 s, aviso após 6 min
 const STALE_CRIT_S = 900;  // s — crítico só após 15 min (falha real de comunicação)
 
@@ -132,13 +131,15 @@ export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[]
         message: "Há sol nas placas, mas a energia não está saindo. Veja se faltou luz na casa ou se o disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.",
         detalhe: `${n(v)} V na saída, ${n(Math.max(d.v_pv1, d.v_pv2))} V nas placas`,
       });
-    } else if (gerando && v > 0 && (v < V_GRID_MIN || v > V_GRID_MAX)) {
+    } else if (v >= 50 && (d.delta_s ?? 0) <= STALE_CRIT_S && (v < V_GRID_MIN || v > V_GRID_MAX)) { // parado também vale, mas não a leitura de ontem
       const baixa = v < V_GRID_MIN;
       alerts.push({
         id: baixa ? "v_grid_low" : "v_grid_high", severity: "warning",
-        title: baixa ? "A energia da rua está fraca" : "A energia da rua está forte demais",
-        message: "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa.",
-        detalhe: `${n(v)} V, esperado entre ${V_GRID_MIN} e ${V_GRID_MAX} V`,
+        title: baixa ? "A energia da rua está fraca" : "A tensão no inversor está alta demais",
+        message: baixa
+          ? "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa."
+          : `O inversor se desliga sozinho se ela passar de ${V_DESLIGA} V, e volta depois. Parte vem da rua e parte da própria usina, quando ela manda muita energia. Se repetir, peça ao instalador para medir no inversor e no relógio e conferir os cabos.`,
+        detalhe: `${n(v)} V, aviso ${baixa ? `abaixo de ${V_GRID_MIN}` : `acima de ${V_GRID_MAX}`} V`,
       });
     }
     const f = d.f_grid ?? 0;
@@ -150,16 +151,6 @@ export function useAlerts(d: TelemetryRecord | null, solFirme: boolean): Alert[]
         detalhe: `${n(f, 2)} Hz, esperado perto de 60 Hz`,
       });
     }
-    const pf = d.fator_potencia ?? 0;
-    if (gerando && pf > 0 && pf < PF_MIN && d.p_ativa_total > 500) {
-      alerts.push({
-        id: "pf_low", severity: "info",
-        title: "O inversor está com uma medida fora do comum",
-        message: "Não exige ação agora. Comente com o instalador na próxima visita.",
-        detalhe: `Fator de potência ${n(pf, 2)}, recomendado ${n(PF_MIN, 2)} ou mais`,
-      });
-    }
-
     const order: Record<AlertSeverity, number> = { critical: 0, warning: 1, info: 2 };
     return alerts.sort((a, b) => order[a.severity] - order[b.severity]);
   }, [d, solFirme]);

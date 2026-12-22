@@ -7,9 +7,8 @@ import { useDados } from "./dados";
 import { dataBR, num, reais } from "./formato";
 import { Idade, usePuxar, type Busca } from "./graficos";
 import { COR, Barra, Botao, Campo, Cartao, Chave, CopiaDe, Indicador, Medidas, Tela, Texto, Vazio, Voltar } from "./ui";
+import { simulador } from "./simulador";
 import type { FaturasResumo, Usina as DadosUsina } from "./tipos";
-
-const LIMITE_13KW = 13000, LIMITE_15KW = 15000;
 
 export function Usina({ aoVoltar }: { aoVoltar: () => void }) {
   const usina = useDados(api.usina, 300_000, "usina");
@@ -43,16 +42,20 @@ function Diagnostico({ u }: { u: DadosUsina }) {
   const { vazia, i_max_a, amostras } = u.entradas;
   if (!amostras) return <Cartao titulo="Entradas do inversor"><Texto suave>Sem leituras com sol nos últimos 3 dias. O diagnóstico volta quando houver geração.</Texto></Cartao>;
   if (!vazia) return <Cartao titulo="Entradas do inversor"><Texto>✅ PV1 e PV2 estão recebendo energia. Corrente máxima nos últimos 3 dias: {num(i_max_a, 1)} A de {num(u.i_max_mppt_a)} A.</Texto></Cartao>;
+  const { ganhoPct, ganhoLigacao, maximo } = simulador(u);
   const passos = [
-    "Peça ao instalador para ligar uma string em cada entrada (PV1 e PV2), com o sistema desligado.",
-    "Aproveite a visita para limpar as placas.",
-    `Acompanhe aqui por 1 ou 2 meses: a média deve se aproximar de ${num(u.previsto_mes_kwh)} kWh.`,
-    "Só então avalie comprar mais placas.",
+    `Mande lavar as placas, cedo, enquanto estão frias. Compare a corrente ao meio-dia, com céu limpo, antes e depois. Ela para em ${num(u.i_max_mppt_a)} A, o limite: se subir perto de 2 A, ou passar a ficar mais tempo nesse valor, era sujeira.`,
+    "Peça ao instalador para ligar uma string em cada entrada (PV1 e PV2). Só ele deve mexer: é preciso desligar as placas e a rede, os dois, e esperar 5 minutos.",
+    "Na mesma visita, peça para contar as placas de cada string, medir a tensão de cada uma e procurar sombra ou placa com defeito.",
+    "Depois do serviço, esta tela deve mostrar energia na PV1 e na PV2. O ganho da ligação é de cerca de 1 kWh por dia, menos do que o tempo faz variar; já o da limpeza aparece nos dias de céu limpo.",
+    "Acompanhe a geração de cada dia por 1 ou 2 meses. A média desta tela demora a mudar, porque conta desde o início.",
+    `Só então avalie comprar mais placas. O inversor aceita até ${maximo}.`,
   ];
   return (
     <Cartao titulo={`⚠️ A entrada PV${vazia} está sem placas`} estilo={{ borderColor: COR.solar }}>
       <Texto suave>Toda a geração dos últimos 3 dias entrou pela PV{3 - vazia}, com corrente de até {num(i_max_a, 1)} A. O limite por entrada é {num(u.i_max_mppt_a)} A.</Texto>
-      <Texto suave>O mais provável é que as duas strings estejam juntas na mesma entrada. Com sol forte, o inversor corta o que passar do limite, e strings de tamanhos diferentes se atrapalham.</Texto>
+      <Texto suave>O mais provável é que as duas strings estejam juntas na mesma entrada. Com tamanhos diferentes elas se atrapalham um pouco o dia todo, e nos picos de sol o inversor corta o que passar do limite.</Texto>
+      <Texto suave>Separar as duas deve render cerca de {num(ganhoPct)}%, ou {num(ganhoLigacao)} kWh por mês, do jeito que as placas estão hoje. Se elas estiverem sujas, lavar vem primeiro: limpas, elas batem mais vezes no limite, e separar pode render perto de 6%. O resto do que falta para o previsto tem outra causa: sujeira, sombra, placa com defeito ou uma previsão otimista.</Texto>
       {passos.map((p, i) => <Texto key={p}>{i + 1}. {p}</Texto>)}
     </Cartao>
   );
@@ -60,45 +63,26 @@ function Diagnostico({ u }: { u: DadosUsina }) {
 
 function Simulador({ u, faturas }: { u: DadosUsina; faturas: Busca<FaturasResumo> }) {
   const f = faturas.dados;
-  const [placas, setPlacas] = useState(u.placas);
+  const [escolha, setPlacas] = useState(u.placas);
   const [corrigida, setCorrigida] = useState(true);
   const [custo, setCusto] = useState("");
 
-  const temFaturas = !!f?.consumo_medio_mes && f.injetado_medio_mes != null && u.media_mes_kwh != null;
-  const usoDireto = temFaturas ? Math.max(u.media_mes_kwh! - f!.injetado_medio_mes!, 0) : 0;
-  const necessidade = temFaturas ? f!.consumo_medio_mes! + usoDireto : null;
-  const porPlaca = u.previsto_mes_kwh / u.placas;
-  const fator = (u.desempenho_pct ?? 100) / 100;
-  const gerar = (n: number, ok: boolean) => Math.round(n * porPlaca * (ok ? 1 : fator));
-  const geracao = gerar(placas, corrigida);
-  const hoje = u.media_mes_kwh ?? gerar(u.placas, false);
-  const saldo = necessidade != null ? geracao - necessidade : null;
-  const aproveitar = (g: number) => (necessidade != null ? Math.min(g, necessidade) : g);
-  const extraUtil = Math.max(aproveitar(geracao) - aproveitar(hoje), 0);
-  const ganhoMes = f?.economia_por_kwh ? extraUtil * f.economia_por_kwh : null;
-  const investimento = Number(custo.replace(/\./g, "").replace(",", "."));
-  const retorno = ganhoMes && investimento > 0 ? investimento / ganhoMes : null;
-  const wp = placas * u.placa_wp;
-  const aviso = wp > LIMITE_15KW ? "Passa do limite de 15 kW: precisaria de outro inversor."
-    : wp > LIMITE_13KW ? "Só se a etiqueta do inversor indicar entrada de até 15 kW. Também exige novo pedido de conexão à Energisa."
-    : placas > u.placas ? "Aumentar a usina exige novo pedido de conexão à Energisa." : null;
-  const cenarios = [
-    ["Hoje", hoje], ["Só corrigir a ligação", gerar(u.placas, true)], ["Corrigir + 3 placas", gerar(u.placas + 3, true)],
-    ["Corrigir + 4 placas", gerar(u.placas + 4, true)], ["Corrigir + 7 placas", gerar(u.placas + 7, true)],
-  ] as [string, number][];
-  const maximo = Math.max(...cenarios.map((c) => c[1]), necessidade ?? 0);
+  const { maximo, separadas, ganhoPct, necessidade, cenarios, simular } = simulador(u, f);
+  const placas = Math.min(Math.max(escolha, u.placas), maximo); // o total da usina pode mudar com a tela aberta
+  const { geracao, saldo, ganhoMes, meses } = simular(placas, corrigida, custo);
+  const maior = Math.max(...cenarios.map((c) => c.kwh), necessidade ?? 0);
 
   return (
     <>
       <Cartao titulo="Cenários de geração média por mês"
         nota={necessidade != null ? `O consumo médio das casas é de cerca de ${num(necessidade)} kWh por mês (rede + uso direto estimado).` : f ? "Adicione as contas de luz na aba Contas para comparar com o consumo das casas." : undefined}>
         <Idade q={faturas} />
-        {cenarios.map(([nome, kwh], i) => (
+        {cenarios.map(({ nome, kwh }, i) => (
           <View key={nome} style={{ gap: 3, marginTop: 4 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <Texto suave>{nome}</Texto><Text style={{ color: "#fff", fontWeight: "700", fontSize: 14 }}>{num(kwh)} kWh</Text>
             </View>
-            <Barra pct={(kwh / maximo) * 100} cor={i === 0 ? COR.cinza : COR.verde} />
+            <Barra pct={(kwh / maior) * 100} cor={i === 0 ? COR.cinza : COR.verde} />
           </View>
         ))}
       </Cartao>
@@ -107,24 +91,29 @@ function Simulador({ u, faturas }: { u: DadosUsina; faturas: Busca<FaturasResumo
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View>
             <Texto suave>Número de placas</Texto>
-            <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>{placas} ({num(wp / 1000, 2)} kWp)</Text>
+            <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700" }}>{placas} ({num((placas * u.placa_wp) / 1000, 2)} kWp)</Text>
           </View>
           <View style={{ flexDirection: "row", gap: 8 }}>
-            <Botao pequeno vazio texto="−" aoTocar={() => setPlacas((p) => Math.max(u.placas, p - 1))} />
-            <Botao pequeno texto="+" aoTocar={() => setPlacas((p) => Math.min(u.placas + 8, p + 1))} />
+            <Botao pequeno vazio texto="−" aoTocar={() => setPlacas(Math.max(u.placas, placas - 1))} />
+            <Botao pequeno texto="+" aoTocar={() => setPlacas(Math.min(maximo, placas + 1))} />
           </View>
         </View>
-        <Chave rotulo="Uma string em cada entrada (ligação corrigida)" valor={corrigida} aoMudar={setCorrigida} />
+        {separadas ? null : <Chave rotulo="Uma string em cada entrada (ligação corrigida)" valor={corrigida} aoMudar={setCorrigida} />}
         <Campo rotulo="Quanto custaria (R$)" value={custo} onChangeText={setCusto} keyboardType="decimal-pad" placeholder="Ex.: 3.500" />
         <Medidas itens={[
           ["Geração por mês", `${num(geracao)} kWh`],
           [saldo != null && saldo < 0 ? "Falta por mês" : "Sobra por mês", saldo != null ? `${num(Math.abs(saldo))} kWh` : "–"],
           ["Economia a mais por mês", reais(ganhoMes)],
-          ["O investimento se paga em", retorno ? (retorno < 24 ? `${num(Math.ceil(retorno))} meses` : `${num(retorno / 12, 1)} anos`) : "–"],
+          ["O investimento se paga em", meses ? (meses < 24 ? `${num(Math.ceil(meses))} meses` : `${num(meses / 12, 1)} anos`) : "–"],
         ]} />
-        {aviso ? <Texto pequeno cor={COR.solar}>{aviso}</Texto> : null}
+        {placas > u.placas ? (
+          <Texto pequeno cor={COR.solar}>
+            {placas === maximo ? `${maximo} placas é o máximo que o inversor aceita. ` : ""}
+            Aumentar a usina exige novo pedido de conexão à Energisa. O instalador também precisa conferir a tensão de cada string, que não pode chegar a 550 V, e a da rede, que sobe quando a usina gera mais.
+          </Texto>
+        ) : null}
         <Texto pequeno suave>
-          Estimativa: supõe que a ligação corrigida alcance o previsto no projeto.
+          Estimativa a partir do que a usina gera de verdade: supõe que as placas novas rendam como as atuais{separadas ? ". A média ainda conta o tempo da ligação antiga, então o real tende a ser um pouco maior." : ` e que corrigir a ligação renda cerca de ${num(ganhoPct)}%.`}
           {f?.economia_por_kwh ? ` Cada kWh de crédito poupou ${reais(f.economia_por_kwh)} nas suas faturas, já sem a taxa dos fios.` : ""} O que passar do consumo das casas vira crédito e não entra na economia.
         </Texto>
       </Cartao>

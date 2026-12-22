@@ -22,7 +22,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copia o código de produção
 COPY api.py collector.py ws_server.py ws_client.py \
      db.py config.py log_manager.py telegram_notifier.py \
-     faturas.py sol.py usina.py usuarios.py ./
+     copia.py faturas.py sol.py usina.py usuarios.py ./
 
 # Copia scripts utilitários (usados no entrypoint de init)
 COPY scripts/ ./scripts/

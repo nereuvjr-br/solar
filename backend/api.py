@@ -28,6 +28,7 @@ from pysolarmanv5 import PySolarmanV5
 
 import db
 import config
+import copia
 import faturas
 import log_manager
 import sol
@@ -65,7 +66,7 @@ app = FastAPI(
     title="Deye Bridge API",
     description=(
         "API de telemetria completa do inversor solar Deye SUN-10K-G02P1-EU-AM2. "
-        "Cobre entrada DC (PV1/PV2), saída AC trifásica (L1/L2/L3), "
+        "Cobre entrada DC (PV1/PV2), saída AC monofásica (L1), "
         "acumuladores de energia e telemetria de saúde."
     ),
     version="2.0.0",
@@ -174,6 +175,32 @@ def _conferir_disco() -> None:
         )
 
 
+def _conferir_copia() -> None:
+    """Faz a cópia de segurança do dia e avisa (uma vez por dia) se faz dois dias que nenhuma dá certo."""
+    if not config.COPIAS_DIR:
+        return
+    agora = datetime.now()
+    hoje, erro = agora.date(), ""
+    try:
+        copia.do_dia(hoje)
+    except Exception as e:  # tenta de novo na próxima hora
+        erro = str(e)
+        logger.error("Cópia de segurança: %s: %s", type(e).__name__, e)
+
+    ultima = copia.ultima(hoje)
+    aberto = "copia_atrasada" in db.alertas_ativos()
+    if ultima and (hoje - ultima).days < 2:
+        if aberto:
+            tg.resolve_if_active("copia_atrasada", "A cópia de segurança voltou a funcionar")
+    elif 8 <= agora.hour < 20 and (aberto or not db.alerta_no_dia("copia_atrasada", hoje)):
+        tg.send_if_needed(
+            "copia_atrasada", "warning", "A cópia de segurança não está funcionando",
+            "O painel continua normal, mas, se o servidor quebrar, as leituras e as contas mais novas se perdem.\n"
+            + (f"Última cópia: {ultima:%d/%m/%Y}" if ultima else "Não encontrei nenhuma cópia na pasta das cópias") + (f"\nMotivo: {erro}" if erro else ""),
+            cooldown_s=20 * 3600, continua=aberto,
+        )
+
+
 def _vigiar() -> None:
     desde, voltas = datetime.now(), 0
     while True:
@@ -188,6 +215,11 @@ def _vigiar() -> None:
                 _conferir_disco()
         except Exception as e:
             logger.error("Vigia (disco): %s: %r", type(e).__name__, e)
+        try:
+            if voltas % 60 == 0:
+                _conferir_copia()
+        except Exception as e:
+            logger.error("Vigia (cópia): %s: %r", type(e).__name__, e)
         voltas += 1
 
 
@@ -320,7 +352,7 @@ def get_current() -> dict:
     """
     Retorna o registro mais recente do banco de dados, contendo:
     - Tensão, corrente e potência de PV1 e PV2 (entrada DC)
-    - Tensão e corrente de L1, L2 e L3 (saída AC trifásica)
+    - Tensão e corrente da saída AC (monofásica: L1; L2 e L3 ficam em 0)
     - Frequência da rede, potência ativa total e fator de potência
     - Energia gerada no dia e energia total acumulada
     - Temperatura interna e código de status do inversor

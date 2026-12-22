@@ -178,9 +178,9 @@ function Saude({ d, avisos }: { d: TelemetryRecord; avisos: Alert[] }) {
     : texto;
   const itens = [
     { nome: "Comunicação com o inversor", ok: antiga ? "Em pausa até o amanhecer" : "Funcionando", aviso: tem("stale") },
-    { nome: "Funcionamento do inversor",  ok: ok("Sem defeitos"), aviso: tem("fault", "pf_low") },
+    { nome: "Funcionamento do inversor",  ok: ok("Sem defeitos"), aviso: tem("fault") },
     { nome: "Temperatura do inversor",    ok: ok(antiga ? "Normal" : `Normal (${num(d.temp_inversor)} °C)`), aviso: tem("temp") },
-    { nome: "Energia da rua",             ok: ok("Normal", true), aviso: tem("v_grid", "freq") },
+    { nome: "Energia da rua",             ok: ok(antiga || (d.v_l1 ?? 0) < 50 ? "Conferida só com o inversor ligado" : "Normal"), aviso: tem("v_grid", "freq") },
     { nome: "Ligação das placas",         ok: ok("Normal", true), aviso: tem("mppt", "string", "i_pv") },
   ];
   const ruins = itens.filter((i) => i.aviso).length;

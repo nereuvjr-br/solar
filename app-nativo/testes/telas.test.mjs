@@ -5,7 +5,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import { falso, limpar, src } from "./apoio.mjs";
 import { abrir as montarTela, servir, tela } from "./telas.mjs";
 
-const { Avisos } = await tela("Avisos"), { Inicio } = await tela("Inicio"), { Completo } = await tela("Completo"), { Contas } = await tela("Contas");
+const { Avisos } = await tela("Avisos"), { Inicio } = await tela("Inicio"), { Completo } = await tela("Completo"), { Contas } = await tela("Contas"), { Usina: UsinaTela } = await tela("Usina");
 const { guardarCopia } = await src("cache"), { INICIO } = await src("regrasAvisos");
 
 const MEIO_DIA = new Date(2026, 11, 21, 12).getTime();
@@ -156,3 +156,23 @@ test("dinheiro economizado: um mês, vários meses e nenhum", async () => {
   assert.match(await ver(["2026-11", "2026-12"], conta("A", "2026-11"), conta("A", "2026-12")), /Somando as contas de Nov\/26 a Dez\/26\./);
   assert.match(await ver([]), /Adicione as contas de luz na aba Contas/);
 });
+
+// ─── Usina ───────────────────────────────────────────────────────────────────
+
+const USINA = {
+  placas: 17, placa_wp: 605, kwp: 10.285, inversor_w: 10000, i_max_mppt_a: 26, inicio: "2025-01-01", dias: 500, previsto_dia_kwh: 44.57, previsto_mes_kwh: 1337,
+  entradas: { amostras: 900, vazia: 2, i_max_a: 26.2 }, mes: { kwh: 100, dias_medidos: 3, desde: "2026-12-01", previsto_kwh: 134 },
+  e_total_kwh: 18000, previsto_total_kwh: 22285, desempenho_pct: 82, perda_total_kwh: 4000, media_mes_kwh: 1100, perda_mes_kwh: 237,
+};
+const ETIQUETA = { inversor_max_w: 11000, entrada_max_w: 13000, placas_max: 21, ganho_ligacao_pct: 3 };
+
+for (const [nome, extra] of [["com o servidor novo", ETIQUETA], ["com uma resposta antiga, sem os dados da etiqueta", {}]]) {
+  test(`a tela Usina não promete o que a ligação não dá, ${nome}`, async () => {
+    servir({ "/usina": { ...USINA, ...extra }, "/faturas": faturas([]) });
+    const t = await abrir(UsinaTela, { aoVoltar() {} }).ver();
+    assert.match(t, /Separar as duas deve render cerca de 3%, ou 33 kWh por mês/);
+    assert.match(t, /Só corrigir a ligação\n1\.133 kWh/);
+    assert.match(t, /Corrigir \+ 4 placas\n1\.400 kWh/);
+    assert.doesNotMatch(t, /15 kW|\+ 7 placas|NaN|undefined/);
+  });
+}
