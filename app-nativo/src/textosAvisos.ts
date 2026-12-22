@@ -52,9 +52,9 @@ const TEXTOS: Record<string, TextoAviso | undefined> = {
   },
   v_grid_low: { titulo: "A energia da rua está fraca", significa: REDE_FORA, fazer: "Se acontecer com frequência, avise a Energisa." },
   v_grid_high: {
-    titulo: "A energia da rua está forte demais",
-    significa: `${REDE_FORA} O inversor pode parar por segurança e volta sozinho.`,
-    fazer: "Se acontecer com frequência, avise a Energisa.",
+    titulo: "A tensão no inversor está alta demais",
+    significa: "Perto de 242 V o inversor se desliga sozinho e volta depois. Parte vem da rua e parte da própria usina, quando ela manda muita energia.",
+    fazer: "Se repetir, peça ao instalador para medir a tensão no inversor e no relógio e conferir os cabos.",
   },
   freq: {
     titulo: "A energia da rua está instável",
@@ -66,6 +66,11 @@ const TEXTOS: Record<string, TextoAviso | undefined> = {
     titulo: "O servidor está ficando sem espaço",
     significa: "Se o disco encher, o painel para de guardar leituras e de avisar problemas.",
     fazer: "Apague do servidor os arquivos que você não usa mais.",
+  },
+  copia_atrasada: {
+    titulo: "A cópia de segurança não está funcionando",
+    significa: "O painel continua normal, mas, se o servidor quebrar, as leituras e as contas mais novas se perdem.",
+    fazer: "Veja se o servidor tem espaço livre e se o disco das cópias está ligado. Se continuar, peça ajuda a quem cuida do servidor.",
   },
   fora_do_ar: {
     titulo: "O painel ficou fora do ar",

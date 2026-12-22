@@ -399,7 +399,7 @@ function Configuracao() {
           <SectionCard title="Notificações por Telegram" icon={<Bell size={16} />}>
             <p className="text-xs text-slate-500 mb-5">
               Receba alertas automáticos no seu celular via Telegram. O sistema notifica sobre falhas críticas
-              do inversor, temperatura elevada, sobrecorrente nas strings e perda de comunicação.
+              do inversor, temperatura elevada, tensão da rede fora do normal, sol desperdiçado e perda de comunicação.
               Um <strong className="text-slate-300">resumo diário</strong> é enviado automaticamente às 20h.
             </p>
 
@@ -510,6 +510,7 @@ function Configuracao() {
                   { emoji: "🌡️", label: "Temperatura elevada", desc: "a partir de 65 °C; grave em 75 °C" },
                   { emoji: "⚡", label: "Rede da rua fora do normal", desc: "tensão ou frequência fora da faixa" },
                   { emoji: "☀️", label: "Sol desperdiçado", desc: "placas no limite da entrada, no máximo um por dia" },
+                  { emoji: "💾", label: "Servidor", desc: "disco quase cheio ou cópia de segurança parada" },
                   { emoji: "📊", label: "Resumo diário", desc: "enviado automaticamente às 20h" },
                 ].map((a) => (
                   <li key={a.label} className="flex items-start gap-2">

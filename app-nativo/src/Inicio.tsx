@@ -187,9 +187,9 @@ function Saude({ d, avisos, semNoticia, conferiu }: { d: Leitura; avisos: Aviso[
   const ok = (t: string, soGerando = false) => semDados ? "Sem informação" : soGerando && (antiga || d.p_ativa_total <= 100) ? "Conferida só durante a geração" : t;
   const partes = [
     { nome: "Comunicação com o inversor", ok: semNoticia ? "Sem informação" : antiga ? "Em pausa até o amanhecer" : "Funcionando", ids: ["stale", "offline", "sem_dados"] },
-    { nome: "Funcionamento do inversor", ok: ok("Sem defeitos"), ids: ["fault", "sem_producao", "pf_low"] },
+    { nome: "Funcionamento do inversor", ok: ok("Sem defeitos"), ids: ["fault", "sem_producao"] },
     { nome: "Temperatura do inversor", ok: ok(antiga ? "Normal" : `Normal (${num(d.temp_inversor)} °C)`), ids: ["temp"] },
-    { nome: "Energia da rua", ok: ok("Normal", true), ids: ["v_grid", "freq"] },
+    { nome: "Energia da rua", ok: ok(antiga || (d.v_l1 ?? 0) < 50 ? "Conferida só com o inversor ligado" : "Normal"), ids: ["v_grid", "freq"] },
     { nome: "Ligação das placas", ok: ok("Normal", true), ids: ["mppt", "string", "i_pv"] },
   ];
   const eDe = (a: Aviso, p: { ids: string[] }) => p.ids.some((id) => a.id.startsWith(id));

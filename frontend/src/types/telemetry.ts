@@ -10,7 +10,7 @@ export interface TelemetryRecord {
   v_pv2:          number;
   i_pv2:          number;
   p_pv2:          number;
-  // AC saída trifásica
+  // Saída AC (inversor monofásico: só L1 tem valor)
   v_l1:           number;
   v_l2:           number;
   v_l3:           number;
@@ -211,6 +211,11 @@ export interface Usina {
   kwp: number;
   inversor_w: number;
   i_max_mppt_a: number;
+  /** Da etiqueta do inversor; podem faltar numa resposta guardada antes da versão 2.1.1 */
+  inversor_max_w?: number;
+  entrada_max_w?: number;
+  placas_max?: number;
+  ganho_ligacao_pct?: number;
   inicio: string;
   dias: number;
   previsto_dia_kwh: number;

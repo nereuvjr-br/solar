@@ -37,6 +37,12 @@ def test_precisa_de_login(api):
         assert TestClient(api.app).get(rota).status_code == 401
 
 
+def test_usina_traz_os_dados_da_etiqueta(cliente):
+    u = cliente.get("/v1/usina").json()
+    assert (u["inversor_w"], u["inversor_max_w"], u["entrada_max_w"], u["i_max_mppt_a"]) == (10000, 11000, 13000, 26)
+    assert (u["placas"], u["placas_max"], u["ganho_ligacao_pct"]) == (17, 21, 3)
+
+
 def test_sol(cliente, mundo):
     r = cliente.get("/v1/sol").json()
     (nascer, por), (das, ate) = mundo.sol.horarios(HOJE), mundo.sol.firme(HOJE)

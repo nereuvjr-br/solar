@@ -107,6 +107,8 @@ async function esquecer(): Promise<void> {
   await SecureStore.deleteItemAsync(USUARIO);
 }
 
+const PRAZO_PRIMEIRA = 6000;
+
 interface Pedido {
   method?: string;
   json?: unknown;
@@ -158,7 +160,9 @@ async function pedir<T>(caminho: string, p: Pedido = {}, jaReentrou = false): Pr
   const minha = vez;
   let resp: Resposta;
   try {
-    resp = await bruto(caminho, p);
+    // Uma conexão antiga pode ter morrido sem avisar (o servidor reiniciou, o telefone trocou de rede). O que só lê desiste dela
+    // logo e tenta de novo com o prazo inteiro.
+    resp = await bruto(caminho, p.method ? p : { ...p, prazo: PRAZO_PRIMEIRA });
   } catch (e) {
     // sem resposta: pode ter saído de casa (ou voltado): testa os dois endereços e tenta uma vez mais
     await escolherEndereco();

@@ -55,20 +55,20 @@ Retorna o registro de telemetria mais recente armazenado no banco de dados.
   "p_pv1": 2874,
   "v_pv2": 348.2,
   "i_pv2": 8.0,
-  "p_pv2": 2785,
-  "v_l1": 220.1,
-  "v_l2": 221.0,
-  "v_l3": 219.5,
-  "i_l1": 12.5,
-  "i_l2": 12.4,
-  "i_l3": 12.6,
+  "p_pv2": 2786,
+  "v_l1": 228.1,
+  "v_l2": 0.0,
+  "v_l3": 0.0,
+  "i_l1": 24.2,
+  "i_l2": 0.0,
+  "i_l3": 0.0,
   "f_grid": 60.01,
   "p_ativa_total": 5500,
   "fator_potencia": 0.99,
   "e_dia": 15.4,
   "e_total": 1250.5,
   "temp_inversor": 45.2,
-  "status_code": 1,
+  "status_code": 2,
   "inversor_status": "Gerando",
   "online": true,
   "delta_s": 15
@@ -270,6 +270,17 @@ Nascer e pôr do sol de hoje e o período de sol firme, no horário do servidor.
 
 ---
 
+### `GET /v1/usina`
+Gerado x previsto em projeto, entradas do inversor em uso e os limites da etiqueta que o simulador usa.
+
+- **Tags:** Usina
+- **Autenticação:** Requerida (sessão)
+
+Campos da etiqueta: `inversor_w` (nominal), `inversor_max_w`, `entrada_max_w` (placas), `placas_max` (quantas placas cabem), `i_max_mppt_a`
+(por entrada) e `ganho_ligacao_pct` (quanto a mais a usina geraria com uma string em cada entrada, em %).
+
+---
+
 ### `GET /v1/ping`
 Retorna o estado básico da API para teste de conectividade (Health Check).
 
@@ -302,9 +313,11 @@ Os alertas são criados pelo coletor (e pelo vigia da API, quando o coletor para
 | `offline` | critical | 5 min sem o inversor responder, com sol firme |
 | `sem_dados` | critical | 15 min sem leitura nova, com sol firme e sem `offline` aberto (o coletor parou) |
 | `temp_crit` / `temp_warn` | critical / warning | 75 °C / 65 °C ou mais por 1 min |
-| `v_grid_low` / `v_grid_high` / `freq` | warning | Rede fora do normal por 1 min, com o inversor gerando |
+| `v_grid_low` / `v_grid_high` | warning | Tensão abaixo de 202 V ou acima de 238 V por 1 min, ou parada da usina logo depois de passar de 238 V (o inversor se desliga em 176 V e em 242 V). O de tensão alta só encerra com a usina gerando |
+| `freq` | warning | Frequência fora de 59,5 a 60,5 Hz por 1 min, com o inversor gerando |
 | `i_pv1_limite` / `i_pv2_limite` | warning | Corrente no limite da entrada (sol desperdiçado); um por dia |
 | `disco_cheio` | warning | Menos de 10% ou de 5 GB livres no servidor; um por dia |
+| `copia_atrasada` | warning | Nenhuma cópia de segurança boa nos últimos 2 dias; um por dia |
 | `fora_do_ar` | info | O sistema ficou desligado com sol firme; já nasce resolvido |
 
 Com um `intervalo_normal` maior que o padrão (2 s), o aviso de uma medida sai na primeira leitura depois do tempo indicado.

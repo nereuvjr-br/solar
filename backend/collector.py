@@ -263,13 +263,17 @@ def _ler_com_conexao(modbus):
 # ─── Avisos: tempo mínimo para aparecer e para sumir ──────────────────────────
 
 # Limites das medidas (os mesmos do painel). O de saída é mais folgado, para o aviso não ficar piscando.
+# Temperatura de dentro do inversor, que passa de 60 °C em dia normal. Os 60 °C da etiqueta são do ar em volta dele.
 TEMP_CRITICA, TEMP_CRITICA_SAI = 75, 70
 TEMP_AVISO, TEMP_AVISO_SAI = 65, 60
-V_MIN, V_MIN_SAI = 200, 205
-V_MAX, V_MAX_SAI = 253, 250
+# Rede de 220 V. O inversor se desliga em 242 V e em 176 V (lido nele): o aviso tem de vir antes.
+V_DESLIGA = 242
+V_MIN, V_MIN_SAI = 202, 205
+V_MAX, V_MAX_SAI = 238, 235
 F_MIN, F_MIN_SAI = 59.5, 59.6
 F_MAX, F_MAX_SAI = 60.5, 60.4
 I_FOLGA_SAI = 1.0            # A abaixo do limite da entrada
+DESLIGOU_S = 5 * 60          # parou de gerar até isto depois de uma leitura acima de V_MAX: foi a tensão que o desligou
 
 CONFIRMA_S = 60              # o problema precisa durar isto para virar aviso
 NORMAL_S = 180               # e a medida precisa ficar normal por isto para ele ser encerrado
@@ -305,6 +309,7 @@ class _Aviso:
         self.ativo = ativo
         self.gravado = float("-inf")
         self.dia = None  # último dia em que foi criado, para os que só saem uma vez por dia
+        self.ultima = (float("-inf"), 0.0)  # quando e quanto foi a última medida ruim (só a tensão alta usa)
         self.ruim, self.normal = _Cronometro(), _Cronometro()
 
 
@@ -326,11 +331,14 @@ def _levantar(alert_id: str, severity: str, title: str, message: str, cooldown_s
     a.ativo, a.gravado = True, agora
 
 
-def _encerrar(alert_id: str, title: str) -> None:
-    """Encerra o aviso, se estiver aberto. Se o banco não respondeu, continua aberto e a próxima leitura tenta de novo."""
+def _encerrar(alert_id: str, title: Optional[str]) -> None:
+    """
+    Encerra o aviso, se estiver aberto. Se o banco não respondeu, continua aberto e a próxima leitura tenta de novo.
+    Sem `title`, encerra calado: o problema não acabou, outro aviso é que conta melhor o que está havendo.
+    """
     a = _aviso(alert_id)
     if a.ativo:
-        a.ativo = not tg.resolve_if_active(alert_id, title)
+        a.ativo = not tg.resolve_if_active(alert_id, title or "", avisar=title is not None)
 
 
 def _ja_saiu_hoje(alert_id: str) -> bool:
@@ -342,7 +350,7 @@ def _ja_saiu_hoje(alert_id: str) -> bool:
 
 def _regra(
     alert_id: str, ruim: bool, normal: bool,
-    severity: str, title: str, message: str, volta: str,
+    severity: str, title: str, message: str, volta: Optional[str],
     confirma_s: float = CONFIRMA_S, pode: bool = True, uma_vez_por_dia: bool = False,
 ) -> None:
     """
@@ -402,11 +410,14 @@ def _avaliar_alertas_telegram(dados: dict) -> None:
 
     # ─ Sol nas placas e nada saindo, seja qual for o código do inversor ──────
     sem_rede = v_l1 < 50
+    parado = p_saida < 50 and sol.esta_firme(datetime.now())
     _regra(
-        "sem_producao", sol.esta_firme(datetime.now()) and v_pv > 150 and p_saida < 50, p_saida >= 50, "critical",
+        "sem_producao", parado and v_pv > 150, p_saida >= 50, "critical",
         "A usina não está gerando",
         ("Há sol nas placas, mas o inversor está sem a energia da rua. Veja se faltou luz na casa ou se o "
          "disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.\n" if sem_rede else
+         "Há sol nas placas, mas a tensão da rede está fora do normal, e o inversor deve ter parado para se proteger. "
+         "Ele volta sozinho quando ela normalizar. Se demorar, avise a Energisa.\n" if not V_MIN <= v_l1 <= V_MAX else
          "Há sol nas placas e a rede está ligada, mas o inversor não está produzindo. Veja se há algum aviso "
          "no visor dele e chame o instalador se não voltar.\n")
         + f"Saída: {p_saida} W e {_n(v_l1, 0)} V; placas: {_n(v_pv, 0)} V",
@@ -442,25 +453,33 @@ def _avaliar_alertas_telegram(dados: dict) -> None:
             f"A entrada PV{idx} saiu do limite", uma_vez_por_dia=True,
         )
 
-    # ─ Rede: só é avaliada com o inversor gerando; em repouso as medidas não valem ─
-    na_rede = is_gen and not sem_rede
-    volta = "A tensão da rua voltou ao normal"
+    # ─ Tensão: vale também com o inversor parado ─
+    na_rede = not sem_rede
+    volta = "A tensão da rede voltou ao normal" if na_rede else None  # sem rede não há tensão para ter voltado
     _regra(
         "v_grid_low", na_rede and v_l1 < V_MIN, not na_rede or v_l1 >= V_MIN_SAI, "warning",
         "A energia da rua está fraca",
         "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa.\n"
-        f"{_n(v_l1)} V, esperado entre {V_MIN} e {V_MAX} V",
+        f"{_n(v_l1)} V, aviso abaixo de {V_MIN} V",
         volta,
     )
+    # Quando ele se desliga por tensão alta, a usina para de empurrar a tensão e ela cai; minutos depois ele religa e tudo se
+    # repete. Por isso, parado com sol firme não é "voltou ao normal", e parar logo depois de uma tensão alta também é problema.
+    alta, agora = _aviso("v_grid_high"), time.monotonic()
+    if v_l1 > V_MAX:
+        alta.ultima = (agora, v_l1)
+    desligou = na_rede and parado and v_l1 <= V_MAX and agora - alta.ultima[0] <= DESLIGOU_S
     _regra(
-        "v_grid_high", na_rede and v_l1 > V_MAX, not na_rede or v_l1 <= V_MAX_SAI, "warning",
-        "A energia da rua está forte demais",
-        "O problema vem da rede, não das placas, e o inversor pode parar por segurança. Se acontecer com "
-        f"frequência, avise a Energisa.\n{_n(v_l1)} V, esperado entre {V_MIN} e {V_MAX} V",
+        "v_grid_high", v_l1 > V_MAX or desligou, not na_rede or (v_l1 <= V_MAX_SAI and not parado), "warning",
+        "A tensão no inversor está alta demais",
+        f"O inversor se desliga sozinho se ela passar de {V_DESLIGA} V, e volta depois. Parte vem da rua e parte da própria "
+        "usina, quando ela manda muita energia. Se repetir, peça ao instalador para medir no inversor e no relógio e conferir "
+        "os cabos.\n" + (f"Chegou a {_n(alta.ultima[1])} V e ele parou de gerar" if desligou else
+                         f"{_n(v_l1)} V, aviso acima de {V_MAX} V"),
         volta,
     )
-    if _aviso("v_grid_low").ativo and _aviso("v_grid_high").ativo:  # uma tomou o lugar da outra
-        _encerrar("v_grid_high" if v_l1 < V_MIN else "v_grid_low", volta)
+    if _aviso("v_grid_low").ativo and alta.ativo:  # uma tomou o lugar da outra
+        _encerrar("v_grid_high" if v_l1 < V_MIN else "v_grid_low", None)
 
     mede_f = is_gen and f_grid > 0
     _regra(

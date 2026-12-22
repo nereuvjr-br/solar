@@ -10,7 +10,7 @@ import {
 } from "recharts";
 import { useLeitura } from "@/hooks/useLeitura";
 import { useSunriseSunset } from "@/hooks/useSunriseSunset";
-import { useAlerts } from "@/hooks/useAlerts";
+import { useAlerts, V_DESLIGA, V_GRID_MAX, V_GRID_MIN } from "@/hooks/useAlerts";
 import { AlertPanel } from "@/components/AlertPanel";
 import { GraficosContas } from "@/components/GraficosContas";
 import { Tabela, type Coluna } from "@/components/Tabela";
@@ -108,6 +108,8 @@ function Medidas({ itens }: { itens: [string, string, string?][] }) {
 function Agora({ d, u }: { d: TelemetryRecord; u?: Usina }) {
   const dc = d.p_pv1 + d.p_pv2;
   const limiteA = u?.i_max_mppt_a ?? 26;
+  // Quando o sol muda depressa, a saída lida pode ser de um instante antes da entrada e a conta passaria de 100%
+  const aproveitamento = dc > 200 && d.p_ativa_total <= dc ? (d.p_ativa_total / dc) * 100 : null;
   const fases = [[2, d.v_l2, d.i_l2], [3, d.v_l3, d.i_l3]].filter(([, v]) => v > 10);
   const entrada = (n: 1 | 2, v: number, i: number, p: number) => (
     <Painel titulo={`Entrada PV${n} das placas`} nota={v < 50 && dc > 500 ? "Sem placas ligadas" : undefined}>
@@ -126,15 +128,15 @@ function Agora({ d, u }: { d: TelemetryRecord; u?: Usina }) {
       <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-6 gap-3">
         <Indicador rotulo="Saída do inversor" valor={num(d.p_ativa_total)} unidade="W" cor="text-solar-400"
           progresso={u ? (d.p_ativa_total / u.inversor_w) * 100 : null}
-          nota={u && `${num((d.p_ativa_total / u.inversor_w) * 100)}% da capacidade`} />
+          nota={u && `${num((d.p_ativa_total / u.inversor_w) * 100)}% de ${num(u.inversor_w / 1000)} kW`} />
         <Indicador rotulo="Entrada das placas" valor={num(dc)} unidade="W"
           progresso={u ? (dc / (u.kwp * 1000)) * 100 : null}
           nota={u && `${num((dc / (u.kwp * 1000)) * 100)}% dos ${num(u.kwp, 2)} kWp`} />
-        <Indicador rotulo="Aproveitamento" valor={dc > 200 ? num((d.p_ativa_total / dc) * 100, 1) : "–"} unidade={dc > 200 ? "%" : undefined} nota="Saída ÷ entrada" />
+        <Indicador rotulo="Aproveitamento" valor={aproveitamento != null ? num(aproveitamento, 1) : "–"} unidade={aproveitamento != null ? "%" : undefined} nota="Saída ÷ entrada" />
         <Indicador rotulo="Gerado no dia" valor={num(d.e_dia, 1)} unidade="kWh"
           progresso={u ? (d.e_dia / u.previsto_dia_kwh) * 100 : null} nota={u && `Esperado: ${num(u.previsto_dia_kwh, 1)} kWh`} />
         <Indicador rotulo="Gerado desde o início" valor={num(d.e_total)} unidade="kWh" nota={u && `Desde ${dataBR(u.inicio)}`} />
-        <Indicador rotulo="Temperatura" valor={num(d.temp_inversor, 1)} unidade="°C"
+        <Indicador rotulo="Temperatura interna" valor={num(d.temp_inversor, 1)} unidade="°C"
           cor={d.temp_inversor >= 65 ? "text-amber-400" : "text-white"} nota="Aviso a partir de 65 °C" />
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
@@ -143,7 +145,7 @@ function Agora({ d, u }: { d: TelemetryRecord; u?: Usina }) {
         <Painel titulo="Rede elétrica e inversor">
           <Medidas itens={[
             ["Situação", STATUS[d.status_code] ?? `Código ${d.status_code}`],
-            ["Tensão", `${num(d.v_l1, 1)} V`, "Normal entre 200 e 253 V"],
+            ["Tensão", `${num(d.v_l1, 1)} V`, `Normal de ${V_GRID_MIN} a ${V_GRID_MAX} V; em ${V_DESLIGA} V ele se desliga`],
             ["Corrente", `${num(d.i_l1, 1)} A`],
             ...fases.map(([n, v, i]): [string, string] => [`Fase ${n}`, `${num(v, 1)} V, ${num(i, 1)} A`]),
             ["Frequência", `${num(d.f_grid, 2)} Hz`, "Normal perto de 60 Hz"],
@@ -267,8 +269,8 @@ const Geracao = memo(function Geracao({ u, porKwh }: { u?: Usina; porKwh?: numbe
           <Painel titulo="Dados da usina">
             <Medidas itens={[
               ["Placas", `${u.placas} de ${u.placa_wp} W`],
-              ["Potência das placas", `${num(u.kwp, 3)} kWp`],
-              ["Potência do inversor", `${num(u.inversor_w / 1000)} kW`],
+              ["Potência das placas", `${num(u.kwp, 3)} kWp`, u.entrada_max_w ? `O inversor aceita até ${num(u.entrada_max_w / 1000)} kW` : undefined],
+              ["Potência do inversor", `${num(u.inversor_w / 1000)} kW`, u.inversor_max_w ? `Até ${num(u.inversor_max_w / 1000)} kW no pico` : undefined],
               ["Início da operação", dataBR(u.inicio)],
               ["Maior corrente em 3 dias", u.entradas.i_max_a != null ? `${num(u.entradas.i_max_a, 1)} A` : "–", `Limite de ${num(u.i_max_mppt_a)} A por entrada`],
               ["Entradas em uso", !u.entradas.amostras ? "Sem leituras com sol" : u.entradas.vazia ? `Só a PV${3 - u.entradas.vazia}` : "PV1 e PV2"],

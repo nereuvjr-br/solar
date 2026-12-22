@@ -7,7 +7,10 @@ import type { AvisoServidor, Leitura } from "./tipos";
 export type Gravidade = "critical" | "warning" | "info";
 export interface Aviso { id: string; gravidade: Gravidade; titulo: string; texto: string; detalhe?: string }
 
-const I_MAX_PV = 26, TEMP_AVISO = 65, TEMP_CRITICA = 75, V_MIN = 200, V_MAX = 253, F_MIN = 59.5, F_MAX = 60.5, PF_MIN = 0.85;
+// Os mesmos limites do servidor (collector.py). A temperatura é a de dentro do inversor, que passa de 60 °C em dia normal.
+const I_MAX_PV = 26, TEMP_AVISO = 65, TEMP_CRITICA = 75, F_MIN = 59.5, F_MAX = 60.5;
+/** Rede de 220 V. O inversor se desliga em 242 V: o aviso tem de vir antes */
+export const V_MIN = 202, V_MAX = 238, V_DESLIGA = 242;
 const ATRASO_AVISO_S = 360, ATRASO_CRITICO_S = 900;
 const ORDEM: Record<Gravidade, number> = { critical: 0, warning: 1, info: 2 };
 
@@ -61,17 +64,16 @@ export function avisosDaLeitura(d: Leitura | null, solFirme: boolean): Aviso[] {
   // fora da rede o inversor não gera: com sol firme não dá para exigir "gerando" aqui (a mesma regra do site)
   if ((gerando || solFirme) && v < 50 && Math.max(d.v_pv1, d.v_pv2) > 150) {
     a.push({ id: "v_grid_off", gravidade: "critical", titulo: "O inversor está desligado da rede", texto: "Há sol nas placas, mas a energia não está saindo. Veja se faltou luz na casa ou se o disjuntor do solar está desligado. Se ele cair de novo, chame o instalador.", detalhe: `${num(v)} V na saída, ${num(Math.max(d.v_pv1, d.v_pv2))} V nas placas` });
-  } else if (gerando && v > 0 && (v < V_MIN || v > V_MAX)) {
+  } else if (v >= 50 && (d.delta_s ?? 0) <= ATRASO_CRITICO_S && (v < V_MIN || v > V_MAX)) { // parado também vale, mas não a leitura de ontem
     const baixa = v < V_MIN;
-    a.push({ id: baixa ? "v_grid_low" : "v_grid_high", gravidade: "warning", titulo: baixa ? "A energia da rua está fraca" : "A energia da rua está forte demais", texto: "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa.", detalhe: `${num(v)} V, esperado entre ${V_MIN} e ${V_MAX} V` });
+    a.push({ id: baixa ? "v_grid_low" : "v_grid_high", gravidade: "warning", titulo: baixa ? "A energia da rua está fraca" : "A tensão no inversor está alta demais",
+      texto: baixa ? "O problema vem da rede, não das placas. Se acontecer com frequência, avise a Energisa."
+        : `O inversor se desliga sozinho se ela passar de ${V_DESLIGA} V, e volta depois. Parte vem da rua e parte da própria usina, quando ela manda muita energia. Se repetir, peça ao instalador para medir no inversor e no relógio e conferir os cabos.`,
+      detalhe: `${num(v, 1)} V, aviso ${baixa ? `abaixo de ${V_MIN}` : `acima de ${V_MAX}`} V` });
   }
   const f = d.f_grid ?? 0;
   if (gerando && f > 0 && (f < F_MIN || f > F_MAX)) {
     a.push({ id: "freq", gravidade: "warning", titulo: "A energia da rua está instável", texto: "O inversor pode pausar por segurança e volta sozinho quando a rede normalizar.", detalhe: `${num(f, 2)} Hz, esperado perto de 60 Hz` });
-  }
-  const pf = d.fator_potencia ?? 0;
-  if (gerando && pf > 0 && pf < PF_MIN && d.p_ativa_total > 500) {
-    a.push({ id: "pf_low", gravidade: "info", titulo: "O inversor está com uma medida fora do comum", texto: "Não exige ação agora. Comente com o instalador na próxima visita.", detalhe: `Fator de potência ${num(pf, 2)}, recomendado ${num(PF_MIN, 2)} ou mais` });
   }
   return a.sort((x, y) => ORDEM[x.gravidade] - ORDEM[y.gravidade]);
 }

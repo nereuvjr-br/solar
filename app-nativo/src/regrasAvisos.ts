@@ -81,7 +81,9 @@ export interface Decisao { acoes: Acao[]; base: Estado; ate: number | null }
 const PESO: Record<Gravidade, number> = { info: 0, warning: 1, critical: 2 };
 const SEM_LEITURA = new Set(["offline", "sem_dados"]);
 /** Avisos que são o mesmo problema visto de outro jeito: um toma o lugar do outro */
-const FAMILIA: Record<string, string | undefined> = { offline: "leitura", sem_dados: "leitura", temp_warn: "temperatura", temp_crit: "temperatura" };
+const FAMILIA: Record<string, string | undefined> = {
+  offline: "leitura", sem_dados: "leitura", temp_warn: "temperatura", temp_crit: "temperatura", v_grid_low: "tensao", v_grid_high: "tensao",
+};
 const familia = (a: AvisoServidor) => FAMILIA[a.alert_id] ?? a.alert_id;
 export const chaveDe = (id: number) => `aviso-${id}`;
 

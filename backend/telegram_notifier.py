@@ -17,6 +17,7 @@ Configuração necessária em config.py:
 
 import json
 import logging
+import re
 import time
 import requests as _requests
 from contextlib import closing
@@ -136,8 +137,8 @@ def _build_message(alert_id: str, severity: str, title: str, message: str) -> st
     label = {"critical": "CRÍTICO", "warning": "ATENÇÃO", "info": "INFO"}.get(severity, severity.upper())
     ts = datetime.now().strftime("%d/%m %H:%M")
     lines = [f"{emoji} *{title}*", f"_{label}_", ""]
-    for line in message.strip().split("\n"):
-        lines.append(line)
+    # Um "_" ou "*" solto no texto (nome de índice, de arquivo) faz o Telegram recusar a mensagem inteira
+    lines.append(re.sub(r"([_*`\[])", r"\\\1", message.strip()))
     lines.append(f"\n🕐 {ts}")
     return "\n".join(lines)
 
@@ -325,15 +326,16 @@ def send_daily_summary(e_dia: float, p_pico: float, temp_max: float, horas_sol: 
         return
 
     dia = datetime.now().strftime("%d/%m/%Y")
-    # Barra de progresso visual (0–10 kW)
-    pct = min(int((p_pico / 10000) * 10), 10)
+    # Barra de progresso visual (potência nominal do inversor)
+    uso = p_pico / config.USINA_INVERSOR_W
+    pct = min(int(uso * 10), 10)
     barra = "█" * pct + "░" * (10 - pct)
     text = (
         f"☀️ *Resumo do Dia — {dia}*\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"⚡ Energia gerada:  *{e_dia:.2f} kWh*\n"
         f"🔝 Pico de potência: *{p_pico:,.0f} W*\n"
-        f"   `{barra}` {int((p_pico/10000)*100)}%\n"
+        f"   `{barra}` {int(uso * 100)}%\n"
         f"🌡 Temperatura máx.: *{temp_max:.1f} °C*\n"
         f"🕐 Horas com sol:   *{horas_sol:.1f} h*\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
